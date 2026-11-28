@@ -275,13 +275,15 @@ const boost::ut::suite node_tests = []
     "text nodes can be modified and queried"_test = []
     {
         auto        widget = label("hello") | text_size(18.F) | text_weight(font_weight::bold)
-                           | text_decoration(text_attribute::underline);
+                           | text_decoration(text_attribute::underline)
+                           | text_family("Inter");
         const auto &data   = widget.data_view();
         expect(data.is_text());
         expect(eq(data.text, "hello"s));
         expect(eq(*data.font.size, 18.F));
         expect(*data.font.weight == font_weight::bold);
         expect(data.font.attribute.has(text_attribute::underline));
+        expect(eq(data.font.family, "Inter"s));
     };
 
     "type-erased nodes can be used as children directly"_test = []

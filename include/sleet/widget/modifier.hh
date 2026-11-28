@@ -224,6 +224,18 @@ namespace sleet::widget
         return _impl::make_modifier([role](node_data &data) { data.font.role = role; });
     }
 
+
+    /// Selects a font family for this text node. The name is resolved through
+    /// the platform font database. An empty name clears the override and uses
+    /// the theme role.
+    [[nodiscard]]
+    inline auto text_family(std::string family)
+    {
+        return _impl::make_modifier([family = std::move(family)](node_data &data)
+                                    { data.font.family = family; });
+    }
+
+
     [[nodiscard]]
     inline auto text_decoration(text_attribute::flag flag, bool state = true)
     {

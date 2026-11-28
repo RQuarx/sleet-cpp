@@ -1,11 +1,14 @@
-#include <filesystem>
-#include <initializer_list>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "sleet/widget/theme.hh"
+
+
+#if !defined(SLEET_HAVE_FONTCONFIG) && !defined(__APPLE__) && !defined(_WIN32)
+#    include <filesystem>
+#    include <initializer_list>
+#    include <string_view>
 
 
 namespace
@@ -24,6 +27,7 @@ namespace
         return {};
     }
 }
+#endif
 
 
 auto sleet::widget::font_config::face(font_role role) const noexcept -> const font_face &
@@ -40,13 +44,21 @@ auto sleet::widget::font_config::face(font_role role) const noexcept -> const fo
 
     // Missing roles inherit the body face, so a theme that sets only one font
     // still works for every role.
-    if (selected->path.empty()) return body;
+    if (selected->path.empty() and selected->family.empty()) return body;
     return *selected;
 }
 
 
 auto sleet::widget::default_font_config() -> font_config
 {
+#if defined(SLEET_HAVE_FONTCONFIG) || defined(__APPLE__) || defined(_WIN32)
+    return {
+        .body    = font_face { .size = 16.F, .family = "system-ui" },
+        .heading = font_face { .size = 28.F, .family = "system-ui" },
+        .caption = font_face { .size = 12.F, .family = "system-ui" },
+        .code    = font_face { .size = 14.F, .family = "monospace" },
+    };
+#else
     const auto sans = first_existing({
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
@@ -92,6 +104,7 @@ auto sleet::widget::default_font_config() -> font_config
         .code      = font_face { mono.empty() ? sans : mono, 14.F },
         .fallbacks = std::move(fallbacks),
     };
+#endif
 }
 
 

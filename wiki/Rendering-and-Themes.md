@@ -81,8 +81,9 @@ grow without bound.
 `widget::theme` provides base, hover, pressed, field, and disabled colors, plus
 border, focus, accent, danger, caret, selection, and muted colors, the `radius`
 and `small_radius` tokens, and the font roles. `theme::default_dark()` and
-`theme::default_light()` discover common system fonts. A custom theme can set
-only the body face, and missing roles inherit it.
+`theme::default_light()` select the platform UI font for body, heading, and
+caption, and the platform monospace font for code. A custom theme can set only
+the body face, and missing roles inherit it.
 
 The font roles are:
 
@@ -91,10 +92,38 @@ The font roles are:
 - `caption`
 - `code`
 
+Each `font_face` can name a `family` or point at an explicit `path`:
+
+```cpp
+auto theme = widget::theme::default_dark();
+theme.fonts.body = { .size = 16.F, .family = "Inter" };
+theme.fonts.code = { .size = 14.F, .family = "monospace" };
+theme.fonts.heading = { .path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                        .size = 28.F };
+```
+
+A non-empty `path` wins over `family`, so path-based themes keep working.
+Family names resolve through the platform font database: fontconfig on Linux,
+CoreText on macOS, and DirectWrite on Windows. The generic names `system-ui`,
+`sans-serif`, `serif`, and `monospace` map to the platform's preferred faces.
+If fontconfig is unavailable when Sleet is built, Linux falls back to the
+previous hard-coded system font paths.
+
+Text weight and italic style are resolved against the family, so a real bold or
+italic face is used when the family provides one. SDL_ttf synthesizes the style
+only when the family lacks the requested face. An explicit `path` is used
+as-is, so SDL_ttf synthesizes bold and italic for path-based faces. Underline
+and strikethrough remain style flags.
+
 `font_config::fallbacks` lists extra faces tried in order when the selected role
-does not cover a text run. An application can switch themes with
-`application::set_theme`; the live render context picks up the change
-immediately and rebuilds its text cache.
+does not cover a text run. After those explicit fallbacks, the platform
+database is asked for a face that covers the missing code points, so a line in
+a script the primary face lacks renders without tofu. A `text_family("Inter")`
+modifier selects a family for one text node; it takes precedence over the role's
+path, while a face's own path still wins over its own family.
+
+An application can switch themes with `application::set_theme`; the live render
+context picks up the change immediately and rebuilds its text cache.
 
 ## Known limitations
 

@@ -11,10 +11,14 @@
 | [libunibreak](https://github.com/adah1972/libunibreak) | Unicode line-breaking |
 | [utf8cpp](https://github.com/nemtrif/utf8cpp) | UTF-8 iteration and validation |
 | [kei-utils](https://github.com/RQuarx/kei-utils) | `result`, errors, runtime guards |
+| [fontconfig](https://www.freedesktop.org/wiki/Software/fontconfig/) | Optional Linux font-family lookup |
 | [boost.ut](https://github.com/boost-ext/ut) | Tests only |
 
 Meson wraps for the non-system dependencies live in `subprojects/`. When a
 dependency is not installed, Meson can fetch it through the matching wrap.
+Fontconfig is optional: without it, Linux builds fall back to common system
+font paths. macOS uses CoreText and Windows uses DirectWrite, both provided by
+the operating system.
 
 ## Building
 

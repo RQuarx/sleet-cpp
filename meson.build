@@ -1,5 +1,5 @@
 project('sleet', 'cpp',
-        version:         '1.8.0',
+        version:         '1.9.0',
         meson_version:   '>=1.4.0',
         license:         'GPL-3.0-or-later',
         default_options: [ 'cpp_std=c++23', 'warning_level=3' ])
@@ -13,6 +13,23 @@ dependencies = [
   dependency('libunibreak', fallback: [ 'libunibreak', 'unibreak_dep' ], include_type: 'system'),
   dependency('utf8cpp', fallback: [ 'utfcpp', 'utfcpp_dep' ], include_type: 'system'),
 ]
+
+cpp = meson.get_compiler('cpp')
+
+# Font family resolution uses the native font database: fontconfig on Linux,
+# CoreText on macOS, and DirectWrite on Windows. Fontconfig is optional so a
+# Linux build without it still falls back to the common system font paths.
+if host_machine.system() == 'windows'
+  dependencies += cpp.find_library('dwrite', required: true)
+elif host_machine.system() == 'darwin'
+  dependencies += dependency('appleframeworks', modules: [ 'CoreText', 'CoreFoundation' ])
+else
+  fontconfig_dep = dependency('fontconfig', required: false, include_type: 'system')
+  if fontconfig_dep.found()
+    dependencies += fontconfig_dep
+    add_project_arguments('-DSLEET_HAVE_FONTCONFIG', language: 'cpp')
+  endif
+endif
 
 subdir('src')
 

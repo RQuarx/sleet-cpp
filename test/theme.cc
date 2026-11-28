@@ -23,6 +23,27 @@ const boost::ut::suite theme_tests = []
         expect(config.face(font_role::code).path == "code.ttf");
     };
 
+    "missing roles inherit a font family"_test = []
+    {
+        font_config config;
+        config.body = font_face { .size = 16.F, .family = "Inter" };
+        config.code = font_face { .size = 14.F, .family = "monospace" };
+
+        expect(config.face(font_role::body).family == "Inter");
+        expect(config.face(font_role::heading).family == "Inter");
+        expect(config.face(font_role::caption).family == "Inter");
+        expect(config.face(font_role::code).family == "monospace");
+    };
+
+    "a path and family can coexist on one face"_test = []
+    {
+        font_config config;
+        config.body = font_face { .path = "body.ttf", .size = 16.F, .family = "Inter" };
+
+        expect(config.face(font_role::body).path == "body.ttf");
+        expect(config.face(font_role::body).family == "Inter");
+    };
+
     "default themes provide state colors"_test = []
     {
         const auto dark  = theme::default_dark();

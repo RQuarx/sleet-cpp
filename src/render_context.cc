@@ -14,6 +14,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <utf8.h>
 
+#include "font_backend.hh"
 #include "sleet/render_context.hh"
 #include "sleet/text/wrap.hh"
 
@@ -79,13 +80,18 @@ namespace
 
     struct font_key
     {
-        font_role          role  = font_role::body;
+        std::string        path;
+        int                index = 0;
         int                size  = 16;
-        int                face  = 0;
         TTF_FontStyleFlags flags = TTF_STYLE_NORMAL;
 
         [[nodiscard]] friend auto operator==(font_key, font_key) noexcept -> bool = default;
     };
+
+
+    [[nodiscard]]
+    auto hash_mix(std::size_t seed, std::size_t value) noexcept -> std::size_t
+    { return seed ^ (value + 0x9E3779B9U + (seed << 6U) + (seed >> 2U)); }
 
 
     struct font_key_hash
@@ -93,14 +99,68 @@ namespace
         [[nodiscard]]
         auto operator()(const font_key &key) const noexcept -> std::size_t
         {
-            auto seed = std::hash<int> {}(static_cast<int>(key.role));
-            seed     ^= std::hash<int> {}(key.size) + 0x9E3779B9U + (seed << 6U) + (seed >> 2U);
-            seed     ^= std::hash<int> {}(key.face) + 0x9E3779B9U + (seed << 6U) + (seed >> 2U);
-            seed     ^= std::hash<TTF_FontStyleFlags> {}(key.flags) + 0x9E3779B9U + (seed << 6U)
-                      + (seed >> 2U);
+            auto seed = std::hash<std::string> {}(key.path);
+            seed      = hash_mix(seed, std::hash<int> {}(key.index));
+            seed      = hash_mix(seed, std::hash<int> {}(key.size));
+            seed      = hash_mix(seed, std::hash<TTF_FontStyleFlags> {}(key.flags));
             return seed;
         }
     };
+
+
+    struct family_key
+    {
+        std::string family;
+        int         weight = 400;
+        bool        italic = false;
+
+        [[nodiscard]] friend auto operator==(family_key, family_key) noexcept -> bool = default;
+    };
+
+
+    struct family_key_hash
+    {
+        [[nodiscard]]
+        auto operator()(const family_key &key) const noexcept -> std::size_t
+        {
+            auto seed = std::hash<std::string> {}(key.family);
+            seed      = hash_mix(seed, std::hash<int> {}(key.weight));
+            seed      = hash_mix(seed, std::hash<bool> {}(key.italic));
+            return seed;
+        }
+    };
+
+
+    struct fallback_key
+    {
+        std::string                family;
+        int                        weight = 400;
+        bool                       italic = false;
+        std::vector<std::uint32_t> code_points;
+
+        [[nodiscard]] friend auto operator==(fallback_key, fallback_key) noexcept -> bool = default;
+    };
+
+
+    struct fallback_key_hash
+    {
+        [[nodiscard]]
+        auto operator()(const fallback_key &key) const noexcept -> std::size_t
+        {
+            auto seed = std::hash<std::string> {}(key.family);
+            seed      = hash_mix(seed, std::hash<int> {}(key.weight));
+            seed      = hash_mix(seed, std::hash<bool> {}(key.italic));
+            for (const auto code_point : key.code_points)
+                seed = hash_mix(seed, std::hash<std::uint32_t> {}(code_point));
+            return seed;
+        }
+    };
+
+
+    using family_cache_map = std::
+        unordered_map<family_key, std::optional<sleet::font_backend::match>, family_key_hash>;
+    using fallback_cache_map = std::
+        unordered_map<fallback_key, std::optional<sleet::font_backend::match>, fallback_key_hash>;
 
 
     struct text_key
@@ -506,6 +566,8 @@ struct sleet::render_context::impl
     std::size_t cache_clock = 0;
 
     std::unordered_map<font_key, TTF_Font *, font_key_hash> fonts;
+    family_cache_map                                        family_cache;
+    fallback_cache_map                                      fallback_cache;
     std::map<text_key, text_entry, text_key_less>           text_cache;
     std::map<wrap_key, wrap_entry, wrap_key_less>           wrap_cache;
 
@@ -539,6 +601,8 @@ struct sleet::render_context::impl
         for (auto &[key, font] : fonts)
             if (font != nullptr) TTF_CloseFont(font);
         fonts.clear();
+        family_cache.clear();
+        fallback_cache.clear();
     }
 
 
@@ -747,43 +811,129 @@ struct sleet::render_context::impl
 
 
     [[nodiscard]]
-    auto get_font(const font_spec &spec, int face_index = 0) -> kei::result<TTF_Font *>
+    auto role_size(const font_spec &spec) const noexcept -> float
     {
-        const auto *face = face_at(spec, face_index);
-        if (face == nullptr or face->path.empty())
-            return sleet::error { "No font configured for the {} role.",
-                                  static_cast<int>(spec.role) }
-                .unexpected();
-
         const auto &role_face = theme.fonts.face(spec.role);
         const auto  requested = spec.size.value_or(role_face.size);
-        const auto  size
-            = std::clamp(std::isfinite(requested) ? requested : 16.F, 1.F, 1024.F) * pixel_scale;
-        TTF_FontStyleFlags flags = TTF_STYLE_NORMAL;
+        return std::clamp(std::isfinite(requested) ? requested : 16.F, 1.F, 1024.F) * pixel_scale;
+    }
 
-        if (spec.weight and *spec.weight >= widget::font_weight::semibold) flags |= TTF_STYLE_BOLD;
-        if (spec.attribute.has(widget::text_attribute::italic)) flags |= TTF_STYLE_ITALIC;
+
+    [[nodiscard]]
+    auto resolve_family(const std::string &family, int weight, bool italic)
+        -> std::optional<sleet::font_backend::match>
+    {
+        const family_key key {
+            .family = family,
+            .weight = weight,
+            .italic = italic,
+        };
+
+        if (const auto it = family_cache.find(key); it != family_cache.end()) return it->second;
+
+        auto result = sleet::font_backend::resolve({
+            .family = family,
+            .weight = weight,
+            .italic = italic,
+        });
+        family_cache.emplace(key, result);
+        return result;
+    }
+
+
+    [[nodiscard]]
+    auto resolve_face(
+        const font_spec &spec, const widget::font_face &face, bool primary, int weight, bool italic)
+        -> std::optional<sleet::font_backend::match>
+    {
+        // A widget-level family is more specific than the role's path. On a
+        // fallback face, the face's own path or family wins so explicit
+        // fallback lists keep working.
+        if (primary and !spec.family.empty()) return resolve_family(spec.family, weight, italic);
+
+        if (!face.path.empty())
+            return sleet::font_backend::match {
+                .path             = face.path,
+                .index            = 0,
+                .synthetic_bold   = weight >= 600,
+                .synthetic_italic = italic,
+            };
+
+        if (!face.family.empty()) return resolve_family(face.family, weight, italic);
+
+        return std::nullopt;
+    }
+
+
+    [[nodiscard]]
+    auto open_font(const sleet::font_backend::match &match, const font_spec &spec, float size)
+        -> kei::result<TTF_Font *>
+    {
+        TTF_FontStyleFlags flags = TTF_STYLE_NORMAL;
+        if (match.synthetic_bold) flags |= TTF_STYLE_BOLD;
+        if (match.synthetic_italic) flags |= TTF_STYLE_ITALIC;
         if (spec.attribute.has(widget::text_attribute::underline)) flags |= TTF_STYLE_UNDERLINE;
         if (spec.attribute.has(widget::text_attribute::strikethrough))
             flags |= TTF_STYLE_STRIKETHROUGH;
 
         const font_key key {
-            .role  = spec.role,
+            .path  = match.path,
+            .index = match.index,
             .size  = static_cast<int>(std::lround(size * 100.F)),
-            .face  = face_index,
             .flags = flags,
         };
 
         if (const auto it = fonts.find(key); it != fonts.end()) return it->second;
 
-        auto *font = TTF_OpenFont(face->path.c_str(), size);
+        const auto properties = SDL_CreateProperties();
+        if (properties == 0)
+            return sleet::sdl_error { "Failed to create font properties." }.unexpected();
+
+        SDL_SetStringProperty(properties, TTF_PROP_FONT_CREATE_FILENAME_STRING, match.path.c_str());
+        SDL_SetFloatProperty(properties, TTF_PROP_FONT_CREATE_SIZE_FLOAT, size);
+        if (match.index > 0)
+            SDL_SetNumberProperty(properties, TTF_PROP_FONT_CREATE_FACE_NUMBER, match.index);
+
+        auto *font = TTF_OpenFontWithProperties(properties);
+        SDL_DestroyProperties(properties);
+
         if (font == nullptr)
-            return sleet::sdl_error { "Failed to open font '{}' at {} px", face->path, size }
+            return sleet::sdl_error { "Failed to open font '{}' at {} px", match.path, size }
                 .unexpected();
 
         TTF_SetFontStyle(font, flags);
         fonts.emplace(key, font);
         return font;
+    }
+
+
+    [[nodiscard]]
+    auto get_font(const font_spec &spec, int face_index = 0) -> kei::result<TTF_Font *>
+    {
+        const auto *face = face_at(spec, face_index);
+        if (face == nullptr)
+            return sleet::error { "No font configured for the {} role.",
+                                  static_cast<int>(spec.role) }
+                .unexpected();
+
+        const auto weight = static_cast<int>(spec.weight.value_or(widget::font_weight::normal));
+        const auto italic = spec.attribute.has(widget::text_attribute::italic);
+
+        auto match = resolve_face(spec, *face, face_index <= 0, weight, italic);
+        if (!match)
+        {
+            if (spec.family.empty() and face->path.empty() and face->family.empty())
+                return sleet::error { "No font configured for the {} role.",
+                                      static_cast<int>(spec.role) }
+                    .unexpected();
+
+            const auto &family = spec.family.empty() ? face->family : spec.family;
+            return sleet::error { "Failed to resolve font family '{}' for the {} role.", family,
+                                  static_cast<int>(spec.role) }
+                .unexpected();
+        }
+
+        return open_font(*match, spec, role_size(spec));
     }
 
 
@@ -807,9 +957,31 @@ struct sleet::render_context::impl
     }
 
 
-    /// Resolves the primary face, or the first fallback face that covers every
-    /// glyph in the run. Mixed-script runs still use one face, but the common
-    /// case (a whole line in another script) renders without tofu.
+    [[nodiscard]]
+    static auto missing_code_points(TTF_Font *font, std::string_view text)
+        -> std::vector<std::uint32_t>
+    {
+        auto       result  = std::vector<std::uint32_t> {};
+        auto       current = text.begin();
+        const auto end     = text.end();
+
+        while (current != end)
+        {
+            const auto code_point = utf8::unchecked::next(current);
+            if (code_point <= 0x7FU) continue;
+            if (TTF_FontHasGlyph(font, code_point)) continue;
+            if (std::find(result.begin(), result.end(), code_point) == result.end())
+                result.push_back(code_point);
+        }
+
+        std::sort(result.begin(), result.end());
+        return result;
+    }
+
+
+    /// Resolves the primary face, or the first face that covers every glyph in
+    /// the run. Explicit theme fallbacks are tried first, then the platform
+    /// font database is asked for a face covering the missing code points.
     [[nodiscard]]
     auto get_font_covering(const font_spec &spec, std::string_view text) -> kei::result<TTF_Font *>
     {
@@ -822,6 +994,42 @@ struct sleet::render_context::impl
             auto fallback = get_font(spec, static_cast<int>(i + 1));
             if (!fallback) continue;
             if (covers_text(*fallback, text)) return fallback;
+        }
+
+        if (sleet::font_backend::available())
+        {
+            auto code_points = missing_code_points(*primary, text);
+            if (!code_points.empty())
+            {
+                const auto &role_face = theme.fonts.face(spec.role);
+                const auto  family    = spec.family.empty() ? role_face.family : spec.family;
+                const auto  weight
+                    = static_cast<int>(spec.weight.value_or(widget::font_weight::normal));
+                const auto italic = spec.attribute.has(widget::text_attribute::italic);
+
+                auto key = fallback_key {
+                    .family      = family,
+                    .weight      = weight,
+                    .italic      = italic,
+                    .code_points = code_points,
+                };
+
+                auto match = std::optional<sleet::font_backend::match> {};
+                if (const auto it = fallback_cache.find(key); it != fallback_cache.end())
+                    match = it->second;
+                else
+                {
+                    match = sleet::font_backend::resolve_for_text(
+                        { .family = family, .weight = weight, .italic = italic }, code_points);
+                    fallback_cache.emplace(std::move(key), match);
+                }
+
+                if (match)
+                {
+                    auto fallback = open_font(*match, spec, role_size(spec));
+                    if (fallback and covers_text(*fallback, text)) return fallback;
+                }
+            }
         }
 
         return primary;

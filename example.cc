@@ -194,7 +194,7 @@ namespace
                                          | text_role(font_role::heading) | text_color(0xF3F5F8_rgb),
                                      muted("Every built-in widget in one interactive window.")]
                                 | gap(2.F),
-                            spacer(), badge("v1.8.0")]
+                            spacer(), badge("v1.9.0")]
                     | gap(12.F) | width(sizing::fill()) | valign(align::center);
 
 
@@ -355,6 +355,7 @@ namespace
                            label("Underlined") | text_decoration(text_attribute::flag::underline)]
                          | gap(12.F),
                      label("Monospace") | text_role(font_role::code),
+                     label("Serif family") | text_family("serif"),
                      row()[label("Left") | hexpand() | text_align(text_alignment::left),
                            label("Center") | hexpand() | text_align(text_alignment::center),
                            label("Right") | hexpand() | text_align(text_alignment::right)]

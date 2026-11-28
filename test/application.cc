@@ -116,6 +116,17 @@ namespace
 }
 
 
+namespace
+{
+    [[nodiscard]]
+    auto has_body_font(const sleet::widget::theme &theme) -> bool
+    {
+        const auto &face = theme.fonts.face(sleet::widget::font_role::body);
+        return !face.path.empty() or !face.family.empty();
+    }
+}
+
+
 const boost::ut::suite application_tests = []
 {
     using namespace boost::ut;
@@ -125,7 +136,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -213,7 +224,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -289,7 +300,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -385,7 +396,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { std::string text = "ab\n"; };
@@ -446,7 +457,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -505,7 +516,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { std::string name; };
@@ -568,7 +579,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { bool checked = false; };
@@ -632,7 +643,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -719,7 +730,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { std::string name; };
@@ -789,7 +800,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { std::string name; };
@@ -884,7 +895,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -967,7 +978,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { std::string name; };
@@ -1031,7 +1042,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { int hits = 0; };
@@ -1101,7 +1112,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { int hits = 0; };
@@ -1176,7 +1187,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { int hits = 0; };
@@ -1251,7 +1262,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { int hits = 0; };
@@ -1328,7 +1339,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { std::vector<std::string> selection; };
@@ -1426,7 +1437,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { std::string hit; };
@@ -1497,7 +1508,7 @@ const boost::ut::suite application_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         { std::string color; };
@@ -1572,7 +1583,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -1679,7 +1690,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -1791,7 +1802,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -1864,7 +1875,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -1935,7 +1946,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2024,7 +2035,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2109,7 +2120,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2180,7 +2191,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2265,7 +2276,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2340,7 +2351,7 @@ const boost::ut::suite overlay_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2416,7 +2427,7 @@ const boost::ut::suite frame_reuse_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2520,7 +2531,7 @@ const boost::ut::suite modal_hit_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2607,7 +2618,7 @@ const boost::ut::suite modal_hit_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2682,7 +2693,7 @@ const boost::ut::suite modal_hit_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {
@@ -2779,7 +2790,7 @@ const boost::ut::suite modal_hit_tests = []
         using namespace sleet::widget;
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty()) return;
+        if (!has_body_font(theme)) return;
 
         struct state
         {

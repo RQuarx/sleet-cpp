@@ -190,7 +190,7 @@ box()[label("Hello")]
 | `multi_select(bool)` | Let the runtime own a list/table/tree selection set |
 | `ensure_visible(bool)` | Scroll ancestors to reveal the node when it gains focus |
 | `disabled(bool)` | Remove a subtree from focus and input; disabled widgets are not pointer targets |
-| `text_size`, `text_weight`, `text_role`, `text_color`, `text_decoration` | Text styling |
+| `text_size`, `text_weight`, `text_role`, `text_family`, `text_color`, `text_decoration` | Text styling |
 | `text_wrap(mode)` | `no_wrap`, `wrap`, or `wrap_anywhere` for constrained text |
 | `text_align(alignment)` | `left`, `center`, `right`, or `justify` text without changing child layout |
 | `background`, `foreground`, `border`, `border_width` | Visual styling |
@@ -210,6 +210,11 @@ box()[label("Hello")]
 | `backdrop(bool)` | Fill the parent content box and paint the theme scrim |
 | `focus_scope(bool)` | Keep Tab traversal inside this subtree once focus enters it |
 | `modal(cancel_action)`, `on_cancel("action")` | Block input outside the subtree and map Escape or a scrim click to an action |
+
+`text_family("Inter")` selects a family for one text node. Generic names such
+as `sans-serif`, `serif`, `monospace`, and `system-ui` work on every platform.
+The name is resolved through the platform font database; see
+[[Rendering-and-Themes]] for theme-level roles and fallback rules.
 
 ## Motion
 

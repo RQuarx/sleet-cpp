@@ -55,7 +55,8 @@ const boost::ut::suite render_tests = []
         }
 
         auto theme = theme::default_dark();
-        if (theme.fonts.face(font_role::body).path.empty())
+        const auto &body_face = theme.fonts.face(font_role::body);
+        if (body_face.path.empty() and body_face.family.empty())
         {
             cleanup(window, renderer);
             return;
@@ -89,6 +90,20 @@ const boost::ut::suite render_tests = []
             }
 
             expect(static_cast<bool>(context.render(tree, *layout)));
+
+            // Family names resolve through the platform font database. The
+            // monospace generic is available on every supported platform.
+            if (!body_face.family.empty())
+            {
+                auto mono      = font_spec { .family = "monospace" };
+                auto mono_size = context.measure_text("abc", mono, std::nullopt);
+                expect(static_cast<bool>(mono_size));
+                if (mono_size) expect(mono_size->x > 0.F);
+
+                auto bold      = font_spec { .weight = font_weight::bold };
+                auto bold_size = context.measure_text("abc", bold, std::nullopt);
+                expect(static_cast<bool>(bold_size));
+            }
 
             // Layout exposes byte offsets so the runtime can map carets and
             // pointer positions onto the same lines the renderer draws.

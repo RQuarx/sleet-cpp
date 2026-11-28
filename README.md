@@ -10,7 +10,8 @@ progress bars, scrollable lists and tables, expandable trees, separators,
 spacers, and badges, plus an Elm-style application runtime with focus,
 IME-aware text editing and undo/redo, keyboard navigation, smooth scrolling
 with proportional scrollbars, eased interaction transitions, floating
-overlays, stable widget ids, themes, and high-DPI antialiased rendering.
+overlays, stable widget ids, themes, platform font-family selection with
+script-aware fallback, and high-DPI antialiased rendering.
 
 ## Documentation
 

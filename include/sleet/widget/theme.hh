@@ -25,21 +25,29 @@ namespace sleet::widget
 
     struct font_face
     {
-        std::string path;
-        float       size = 16.F;
+        /// An explicit font file. When non-empty, it takes precedence over
+        /// \c family so existing path-based themes keep working.
+        std::string path = {};
+
+        float size = 16.F;
+
+        /// A family name such as \c "Inter" or a generic family such as
+        /// \c "sans-serif", \c "serif", \c "monospace", or \c "system-ui".
+        /// The platform font database resolves it when \c path is empty.
+        std::string family = {};
     };
 
 
     struct font_config
     {
-        font_face body;
-        font_face heading;
-        font_face caption;
-        font_face code;
+        font_face body    = {};
+        font_face heading = {};
+        font_face caption = {};
+        font_face code    = {};
 
         /// Optional faces tried in order when the selected role lacks a glyph.
         /// The first face that covers the whole text run is used.
-        std::vector<font_face> fallbacks;
+        std::vector<font_face> fallbacks = {};
 
 
         [[nodiscard]]
@@ -47,8 +55,10 @@ namespace sleet::widget
     };
 
 
-    /// Checks common system font locations. If none are found, the paths stay
-    /// empty and \c render_context reports the missing font when it starts.
+    /// Selects the platform UI font for body, heading, and caption, and the
+    /// platform monospace font for code. On builds without a platform font
+    /// database, it falls back to common system font paths. If neither is
+    /// available, \c render_context reports the missing font when it starts.
     [[nodiscard]]
     auto default_font_config() -> font_config;
 

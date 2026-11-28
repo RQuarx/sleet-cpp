@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include <kei-utils/bitmask.hh>
 
@@ -153,14 +154,18 @@ namespace sleet::widget
 
     struct font_spec
     {
-        font_role      role = font_role::body;
-        text_attribute attribute;
+        font_role      role      = font_role::body;
+        text_attribute attribute = {};
 
         /// \c std::nullopt falls back to the role's default weight.
-        std::optional<font_weight> weight;
+        std::optional<font_weight> weight = std::nullopt;
 
         /// \c std::nullopt falls back to the role's default size.
-        std::optional<float> size;
+        std::optional<float> size = std::nullopt;
+
+        /// A per-widget family override. Empty uses the role's family. A
+        /// non-empty value takes precedence over the role's explicit path.
+        std::string family = {};
     };
 
 

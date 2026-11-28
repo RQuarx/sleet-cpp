@@ -30,7 +30,9 @@ renderer, and event loop.
   placement.
 - Rendering uses SDL3 in physical pixels for high-DPI windows, with
   antialiased rounded primitives, cached fonts and text textures, clipping, and
-  theme colors for hover, press, focus, and disabled states.
+  theme colors for hover, press, focus, and disabled states. Font families
+  resolve through fontconfig, CoreText, or DirectWrite, with script-aware
+  fallback for text runs the primary face cannot cover.
 - Built-in controls for all of the widgets listed above, including keyboard
   combo-box navigation, one-open-popup behavior, and list, table, and tree
   row navigation with selection and expand/collapse actions.
