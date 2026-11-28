@@ -39,6 +39,10 @@ renderer, and event loop.
 - An Elm-style `application<State, Message>` runtime with boot, update, view,
   event-mapping, and subscription callbacks, plus focus traversal, text
   editing, combo-box selection, slider dragging, and scrolling.
+- System integration for platform theme and machine information, clipboard,
+  runtime window mode, title, icon, size, screenshots, file drag-and-drop, and
+  touch input. Debug builds enable a passive inspector overlay toggled with
+  `F12` or `Ctrl/Cmd+Shift+I`.
 - `ustring` and `ustring_view` keep UTF-8 valid and mutate by code point.
 - Layout can be tested without a window because the engine accepts a
   `text_measurer` callback.

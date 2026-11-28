@@ -1,5 +1,5 @@
 project('sleet', 'cpp',
-        version:         '1.9.0',
+        version:         '1.10.0',
         meson_version:   '>=1.4.0',
         license:         'GPL-3.0-or-later',
         default_options: [ 'cpp_std=c++23', 'warning_level=3' ])
@@ -8,7 +8,7 @@ project('sleet', 'cpp',
 # out of Sleet's warning_level=3 builds.
 dependencies = [
   dependency('kei-utils', fallback: [ 'kei-utils', 'kei_utils' ], include_type: 'system'),
-  dependency('sdl3', fallback: [ 'sdl3', 'sdl3_dep' ], include_type: 'system'),
+  dependency('sdl3', version: '>=3.4.0', fallback: [ 'sdl3', 'sdl3_dep' ], include_type: 'system'),
   dependency('sdl3-ttf', fallback: [ 'sdl3_ttf', 'sdl3_ttf_dep' ], include_type: 'system'),
   dependency('libunibreak', fallback: [ 'libunibreak', 'unibreak_dep' ], include_type: 'system'),
   dependency('utf8cpp', fallback: [ 'utfcpp', 'utfcpp_dep' ], include_type: 'system'),

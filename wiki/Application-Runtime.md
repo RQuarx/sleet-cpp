@@ -26,7 +26,13 @@ also pan the nearest scrollable viewport while held.
 Event kinds: `quit`, `resize`, `mouse_move`, `mouse_down`, `mouse_up`, `scroll`,
 `key_down`, `key_up`, `text_input`, and the control kinds described in
 [[Controls]]: `text_edit`, `submit`, `selection_changed`, `slider_changed`, and
-`activate`.
+`activate`. System kinds are `file_hovered`, `file_dropped`, `file_hover_left`,
+`text_dropped`, `system_theme_changed`, and `window_focus_changed`.
+
+Pointer events set `touch` when the primary finger produced them. File drags
+report logical coordinates plus `path` for `file_dropped`; dropped text is in
+`text`. `system_theme_changed` carries the new `appearance`, and
+`window_focus_changed` carries `focused`.
 
 Multi-select containers report `selection_changed` with the clicked row in
 `target`, its action in `action`, and the full selected set in `selection`. Row
@@ -85,6 +91,61 @@ Escape emits its cancel action. While a modal is open, Tab and Shift+Tab cycle
 inside it and the previously focused widget is restored when the modal closes.
 `focus_scope()` traps Tab without blocking outside clicks. The last visible
 modal in paint order wins.
+
+### System integration
+
+`<sleet/system.hh>` (also included by `<sleet/sleet.hh>`) exposes
+`query_system_theme()` and `query_system_information()`. The former returns
+`sleet::system_theme::light`, `dark`, or `unknown`; the latter reports the
+platform name, active video driver, SDL version, logical CPU count, system
+memory, connected displays, and appearance. The application fills in the
+renderer name:
+
+```cpp
+const auto appearance = app.system_theme();
+const auto information = app.system_information();
+```
+
+The runtime reports platform appearance changes as `system_theme_changed`.
+Update the application theme from that event when the user follows the system
+setting.
+
+Runtime helpers cover the rest of the desktop integration:
+
+- `clipboard_text()` and `set_clipboard_text()` read and replace clipboard text.
+- `set_window_title()`, `set_window_mode(window_mode::windowed | borderless |
+  fullscreen)`, `get_window_mode()`, `set_window_size()`, and
+  `set_window_resizable()` change window presentation. `minimize_window()`,
+  `maximize_window()`, `restore_window()`, and `request_window_attention()`
+  cover the remaining window-manager operations.
+- `set_window_icon(width, height, rgba)` accepts tightly packed RGBA8 pixels
+  and returns an error for invalid sizes or platform rejection.
+- `save_screenshot(path)` reads the current render target and writes a PNG.
+  Call it after at least one frame has been rendered, for example from a
+  subscription or update callback; it captures the most recent completed frame.
+
+File drags arrive as `file_hovered` while the pointer moves over the window,
+`file_dropped` with `path`, `text_dropped` with `text`, and `file_hover_left`
+when the drag ends. Touch input maps the first active finger onto the normal
+pointer path, so buttons, sliders, scrolling, and text selection work without
+separate handlers; `event::touch` distinguishes it from a mouse. SDL's
+synthesized mouse events for touch are ignored to avoid firing twice.
+
+### Inspector
+
+Debug builds start with a passive inspector overlay. Every visible widget gets
+a depth-colored outline, the widget under the pointer is highlighted with its
+id, and a details panel lists its kind, control, id, rectangle, depth, parent,
+flags, action, text, and source location. The overlay never captures pointer
+input, so the application keeps receiving events normally.
+
+Press `F12` or `Ctrl/Cmd+Shift+I` to toggle it. `set_inspector_enabled(bool)` and
+`inspector_enabled()` control it programmatically, and `toggle_inspector()`
+flips the current state. `SLEET_ENABLE_INSPECTOR` sets the initial state: it
+defaults to 1 in debug builds and 0 when `NDEBUG` is defined, so release builds
+start hidden. Set the `SLEET_INSPECTOR` environment variable to `0` to start
+hidden even in a debug build, or define `SLEET_ENABLE_INSPECTOR` before
+including `<sleet/application.hh>` to choose a different default.
 
 ### Shortcuts
 

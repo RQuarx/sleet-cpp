@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -89,6 +91,44 @@ namespace
     {
         SDL_Event native {};
         native.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&native);
+    }
+
+
+    auto push_finger(SDL_EventType type, float x, float y, SDL_FingerID id = 1) -> void
+    {
+        SDL_Event native {};
+        native.type             = type;
+        native.tfinger.fingerID = id;
+        native.tfinger.x        = x;
+        native.tfinger.y        = y;
+        SDL_PushEvent(&native);
+    }
+
+
+    auto push_drop(SDL_EventType type, float x, float y, const char *data = nullptr) -> void
+    {
+        SDL_Event native {};
+        native.type      = type;
+        native.drop.x    = x;
+        native.drop.y    = y;
+        native.drop.data = data;
+        SDL_PushEvent(&native);
+    }
+
+
+    auto push_window_focus(bool gained) -> void
+    {
+        SDL_Event native {};
+        native.type = gained ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST;
+        SDL_PushEvent(&native);
+    }
+
+
+    auto push_system_theme_changed() -> void
+    {
+        SDL_Event native {};
+        native.type = SDL_EVENT_SYSTEM_THEME_CHANGED;
         SDL_PushEvent(&native);
     }
 
@@ -217,6 +257,234 @@ const boost::ut::suite application_tests = []
         expect(eq(observed.name, std::string { "hi" }));
         expect(eq(observed.submits, 1));
         expect(eq(observed.activates, 1));
+    };
+
+    "system queries, window helpers, and screenshots work at runtime"_test = []
+    {
+        using namespace sleet::widget;
+
+        auto theme = theme::default_dark();
+        if (!has_body_font(theme)) return;
+
+        using app = sleet::application<int, int>;
+
+        const auto screenshot
+            = std::filesystem::temp_directory_path() / "sleet-screenshot-test.png";
+        std::filesystem::remove(screenshot);
+
+        auto frame = 0;
+
+        auto instance = app { "sleet-system-test", 320, 240, std::move(theme) };
+        instance
+            .on_boot([]() -> kei::result<std::pair<int, int>> { return std::pair { 0, 0 }; })
+            .on_update([](int &, const int &) -> kei::result<> { return {}; })
+            .on_view([](const int &) { return column()[label("system")]; })
+            .on_subscription(
+                [&]() -> std::optional<int>
+                {
+                    switch (++frame)
+                    {
+                    case 2:
+                        expect(static_cast<bool>(instance.save_screenshot(screenshot.string())));
+                        push_quit();
+                        break;
+                    default: break;
+                    }
+                    return std::nullopt;
+                });
+
+        instance.set_inspector_enabled(false);
+        expect(!instance.inspector_enabled());
+
+        const auto information = instance.system_information();
+        expect(!information.platform.empty());
+        expect(!information.renderer.empty());
+        expect(!information.sdl_version.empty());
+        expect(gt(information.cpu_count, 0));
+        expect(instance.system_theme() == sleet::query_system_theme());
+
+        instance.set_clipboard_text("sleet clipboard");
+        expect(eq(instance.clipboard_text(), std::string { "sleet clipboard" }));
+
+        instance.set_window_title("sleet-system-test-renamed");
+        auto *window = window_by_title("sleet-system-test-renamed");
+        expect(window != nullptr);
+
+        instance.set_window_size(400, 300);
+        if (window != nullptr)
+        {
+            auto width  = 0;
+            auto height = 0;
+            expect(SDL_GetWindowSize(window, &width, &height));
+            expect(eq(width, 400));
+            expect(eq(height, 300));
+        }
+
+        instance.set_window_mode(sleet::window_mode::fullscreen);
+        expect(instance.get_window_mode() == sleet::window_mode::fullscreen);
+        instance.set_window_mode(sleet::window_mode::windowed);
+        expect(instance.get_window_mode() == sleet::window_mode::windowed);
+
+        instance.set_window_resizable(false);
+        instance.set_window_resizable(true);
+        instance.minimize_window();
+        instance.maximize_window();
+        instance.restore_window();
+        instance.request_window_attention();
+
+        expect(!instance.set_window_icon(0, 0, {}));
+
+        const std::uint8_t icon[] {
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255
+        };
+        (void)instance.set_window_icon(2, 2, icon);
+
+        instance.set_inspector_enabled();
+        expect(instance.inspector_enabled());
+        instance.toggle_inspector();
+        expect(!instance.inspector_enabled());
+
+        expect(eq(instance.run(), 0));
+        expect(std::filesystem::exists(screenshot));
+        std::filesystem::remove(screenshot);
+    };
+
+    "system events, touch input, and inspector toggles reach the runtime"_test = []
+    {
+        using namespace sleet::widget;
+
+        auto theme = theme::default_dark();
+        if (!has_body_font(theme)) return;
+
+        using app = sleet::application<int, int>;
+
+        auto observed = std::vector<sleet::event> {};
+        auto frame    = 0;
+
+        auto instance = app { "sleet-system-events-test", 320, 240, std::move(theme) };
+        instance
+            .on_boot([]() -> kei::result<std::pair<int, int>> { return std::pair { 0, 0 }; })
+            .on_update([](int &, const int &) -> kei::result<> { return {}; })
+            .on_view(
+                [](const int &)
+                { return column()[button("Touch", "touch") | id("touch")] | size(sizing::fill()); })
+            .on_event(
+                [&observed](const sleet::event &input) -> std::optional<int>
+                {
+                    observed.push_back(input);
+                    return std::nullopt;
+                })
+            .on_subscription(
+                [&]() -> std::optional<int>
+                {
+                    switch (++frame)
+                    {
+                    case 1: push_finger(SDL_EVENT_FINGER_DOWN, 0.1F, 0.05F); break;
+                    case 2: push_finger(SDL_EVENT_FINGER_MOTION, 0.1F, 0.05F); break;
+                    case 3: push_finger(SDL_EVENT_FINGER_UP, 0.1F, 0.05F); break;
+                    case 4:
+                        push_drop(SDL_EVENT_DROP_BEGIN, 10.F, 10.F);
+                        push_drop(SDL_EVENT_DROP_POSITION, 20.F, 20.F);
+                        push_drop(SDL_EVENT_DROP_FILE, 20.F, 20.F, "/tmp/sleet-drop.txt");
+                        push_drop(SDL_EVENT_DROP_TEXT, 20.F, 20.F, "dropped text");
+                        push_drop(SDL_EVENT_DROP_COMPLETE, 20.F, 20.F);
+                        break;
+                    case 5:
+                        push_system_theme_changed();
+                        push_window_focus(false);
+                        push_window_focus(true);
+                        break;
+                    case 6: push_key(SDLK_F12); break;
+                    case 7:
+                        expect(instance.inspector_enabled());
+                        push_key(SDLK_I, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+                        break;
+                    case 8:
+                        expect(!instance.inspector_enabled());
+                        push_quit();
+                        break;
+                    default: break;
+                    }
+                    return std::nullopt;
+                });
+
+        instance.set_inspector_enabled(false);
+
+        expect(eq(instance.run(), 0));
+
+        const auto has_kind = [&observed](sleet::event::kind kind)
+        {
+            return std::ranges::any_of(observed, [kind](const sleet::event &value)
+                                       { return value.type == kind; });
+        };
+
+        expect(has_kind(sleet::event::kind::mouse_move));
+        expect(has_kind(sleet::event::kind::mouse_down));
+        expect(has_kind(sleet::event::kind::mouse_up));
+        expect(has_kind(sleet::event::kind::file_hovered));
+        expect(has_kind(sleet::event::kind::file_dropped));
+        expect(has_kind(sleet::event::kind::text_dropped));
+        expect(has_kind(sleet::event::kind::file_hover_left));
+        expect(has_kind(sleet::event::kind::system_theme_changed));
+        expect(has_kind(sleet::event::kind::window_focus_changed));
+
+        const auto find = [&observed](sleet::event::kind kind)
+        {
+            return std::ranges::find_if(observed, [kind](const sleet::event &value)
+                                        { return value.type == kind; });
+        };
+
+        const auto touch_event = [&observed](sleet::event::kind kind)
+        {
+            return std::ranges::any_of(observed, [kind](const sleet::event &value)
+                                       { return value.type == kind and value.touch; });
+        };
+
+        expect(touch_event(sleet::event::kind::mouse_move));
+        expect(touch_event(sleet::event::kind::mouse_down));
+        expect(touch_event(sleet::event::kind::mouse_up));
+
+        const auto dropped_file = [&observed]()
+        {
+            return std::ranges::any_of(observed,
+                                       [](const sleet::event &value)
+                                       {
+                                           return value.type == sleet::event::kind::file_dropped
+                                              and value.path == "/tmp/sleet-drop.txt";
+                                       });
+        };
+        expect(dropped_file());
+
+        const auto dropped_text = [&observed]()
+        {
+            return std::ranges::any_of(observed,
+                                       [](const sleet::event &value)
+                                       {
+                                           return value.type == sleet::event::kind::text_dropped
+                                              and value.text == "dropped text";
+                                       });
+        };
+        expect(dropped_text());
+
+        const auto focused = [&observed](bool value)
+        {
+            return std::ranges::any_of(observed,
+                                       [value](const sleet::event &input)
+                                       {
+                                           return input.type
+                                                   == sleet::event::kind::window_focus_changed
+                                              and input.focused == value;
+                                       });
+        };
+
+        expect(focused(false));
+        expect(focused(true));
+
+        const auto theme_event = find(sleet::event::kind::system_theme_changed);
+        if (theme_event != observed.end())
+            expect(theme_event->appearance == sleet::system_theme::unknown
+                   or theme_event->appearance == sleet::system_theme::light
+                   or theme_event->appearance == sleet::system_theme::dark);
     };
 
     "Enter inserts a newline in a text area and Ctrl+Enter submits"_test = []

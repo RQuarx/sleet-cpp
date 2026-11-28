@@ -822,6 +822,54 @@ const boost::ut::suite render_tests = []
                     SDL_DestroySurface(pixels);
                 }
             }
+
+            // The inspector draws a diagnostic outline and a details panel.
+            context.set_viewport({ 320.F, 240.F });
+
+            auto inspected = to_data(column()[box() | id("inspect-target") | width(80.F)
+                                              | height(40.F) | background(0x00FF00_rgb)]
+                                     | padding(20.F) | size(320.F, 240.F));
+            expect(static_cast<bool>(inspected.finalize()));
+
+            auto inspected_layout = calculate_layout(inspected, measure, { 320.F, 240.F });
+            expect(static_cast<bool>(inspected_layout));
+            if (inspected_layout)
+            {
+                expect(static_cast<bool>(context.render(inspected, *inspected_layout)));
+
+                auto *before = SDL_RenderReadPixels(renderer, nullptr);
+                expect(before != nullptr);
+                if (before != nullptr)
+                {
+                    std::uint8_t r = 0;
+                    std::uint8_t g = 0;
+                    std::uint8_t b = 0;
+                    std::uint8_t a = 0;
+                    expect(SDL_ReadSurfacePixel(before, 20, 40, &r, &g, &b, &a));
+                    expect(r == 0x00 and g == 0xFF and b == 0x00);
+                    SDL_DestroySurface(before);
+                }
+
+                context.set_inspector(
+                    { .enabled = true, .hovered = widget_id { "inspect-target" } });
+                expect(static_cast<bool>(context.render(inspected, *inspected_layout)));
+
+                auto *after = SDL_RenderReadPixels(renderer, nullptr);
+                expect(after != nullptr);
+                if (after != nullptr)
+                {
+                    std::uint8_t r = 0;
+                    std::uint8_t g = 0;
+                    std::uint8_t b = 0;
+                    std::uint8_t a = 0;
+                    expect(SDL_ReadSurfacePixel(after, 20, 40, &r, &g, &b, &a));
+                    expect(!(r == 0x00 and g == 0xFF and b == 0x00))
+                        << "the inspector did not outline the hovered widget";
+                    SDL_DestroySurface(after);
+                }
+
+                context.set_inspector({});
+            }
         }
         catch (...)
         {

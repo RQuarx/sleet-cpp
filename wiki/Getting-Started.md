@@ -6,7 +6,7 @@
 | --- | --- |
 | C++23 compiler | `std::expected`, `std::format`, `std::println` |
 | [Meson](https://mesonbuild.com/) >= 1.4 | Build system |
-| [SDL3](https://wiki.libsdl.org/SDL3/) | Window, renderer, events |
+| [SDL3](https://wiki.libsdl.org/SDL3/) >= 3.4 | Window, renderer, events, system theme |
 | [SDL3_ttf](https://wiki.libsdl.org/SDL3_ttf/) | Font loading and text rasterization |
 | [libunibreak](https://github.com/adah1972/libunibreak) | Unicode line-breaking |
 | [utf8cpp](https://github.com/nemtrif/utf8cpp) | UTF-8 iteration and validation |
@@ -34,6 +34,10 @@ To set up a build without tests or the example:
 ```sh
 meson setup build -Dbuild-tests=false -Dbuild-example=false
 ```
+
+Debug builds start with the inspector overlay enabled; press `F12` or
+`Ctrl/Cmd+Shift+I` to toggle it, or set `SLEET_INSPECTOR=0` to start hidden.
+See [[Application-Runtime]] for the inspector and system integration APIs.
 
 The example is an all-widgets gallery: every built-in widget is present in one
 window, and the controls are interactive. On a headless machine, smoke-test it

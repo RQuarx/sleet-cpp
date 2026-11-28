@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -27,6 +28,7 @@ namespace
     using sleet::widget::colors;
     using sleet::widget::font_role;
     using sleet::widget::font_spec;
+    using sleet::widget::font_weight;
     using sleet::widget::node_data;
     using sleet::widget::text_alignment;
     using sleet::widget::text_wrap_mode;
@@ -59,6 +61,44 @@ namespace
 
         if (x2 <= x1 or y2 <= y1) return { .x = x1, .y = y1, .w = 0, .h = 0 };
         return { .x = x1, .y = y1, .w = x2 - x1, .h = y2 - y1 };
+    }
+
+
+    [[nodiscard]]
+    auto control_kind_name(sleet::widget::control_kind kind) noexcept -> std::string_view
+    {
+        using sleet::widget::control_kind;
+
+        switch (kind)
+        {
+        case control_kind::none:               return "none";
+        case control_kind::text_input:         return "text_input";
+        case control_kind::combo_box:          return "combo_box";
+        case control_kind::combo_popup:        return "combo_popup";
+        case control_kind::combo_option:       return "combo_option";
+        case control_kind::slider:             return "slider";
+        case control_kind::checkbox_indicator: return "checkbox_indicator";
+        case control_kind::radio_indicator:    return "radio_indicator";
+        case control_kind::list_view:          return "list_view";
+        case control_kind::list_item:          return "list_item";
+        case control_kind::tree_view:          return "tree_view";
+        case control_kind::tree_item:          return "tree_item";
+        }
+
+        return "none";
+    }
+
+
+    /// Shortens a UTF-8 string without splitting a code point.
+    [[nodiscard]]
+    auto ellipsize(std::string_view text, std::size_t max_bytes) -> std::string
+    {
+        if (text.size() <= max_bytes) return std::string { text };
+
+        auto end = max_bytes;
+        while (end > 0 and (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U) --end;
+
+        return std::format("{}...", text.substr(0, end));
     }
 
 
@@ -558,6 +598,9 @@ struct sleet::render_context::impl
     std::string                tooltip_text;
     std::optional<math::rect>  tooltip_anchor;
     std::vector<toast_message> toasts;
+
+    bool                             inspector_enabled = false;
+    std::optional<widget::widget_id> inspector_hovered;
 
     std::optional<widget::widget_id> preedit_id;
     std::string                      preedit_text;
@@ -2631,6 +2674,257 @@ struct sleet::render_context::impl
 
 
     [[nodiscard]]
+    auto draw_inspector(const node_data &root, const widget::layout_result &layout) -> kei::result<>
+    {
+        if (!inspector_enabled) return {};
+
+        const auto scale      = pixel_scale;
+        const auto line_width = std::max(1.F, scale);
+        const auto hover_color
+            = theme.focus.value_or(theme.accent.value_or(color { 90, 170, 255, 230 }));
+
+        constexpr color palette[] {
+            { 82,  190, 255, 210 },
+            { 120, 220, 150, 200 },
+            { 245, 205, 110, 200 },
+            { 230, 140, 230, 200 },
+            { 245, 160, 120, 200 },
+        };
+
+        const node_data *hovered = nullptr;
+        math::rect       hovered_bounds {};
+        int              hovered_depth = 0;
+
+        auto draw_outlines = [&](auto &&self, const node_data &node, int depth) -> kei::result<>
+        {
+            if (!node.visible) return {};
+
+            const auto *bounds = layout.find(node.id);
+            if (bounds == nullptr) return {};
+
+            const bool is_hovered = inspector_hovered and *inspector_hovered == node.id;
+            const auto tint       = is_hovered ? hover_color : palette[depth % std::size(palette)];
+            const auto physical   = to_physical(*bounds);
+
+            if (is_hovered)
+            {
+                if (auto res = fill_raw(renderer, physical, color { tint.r, tint.g, tint.b, 28 });
+                    !res)
+                    return res;
+
+                hovered        = &node;
+                hovered_bounds = *bounds;
+                hovered_depth  = depth;
+            }
+
+            if (auto res
+                = draw_border(physical, 0.F, tint, is_hovered ? line_width * 2.F : line_width);
+                !res)
+                return res;
+
+            for (const auto &child : node.children)
+                if (auto res = self(self, child, depth + 1); !res) return res;
+
+            return {};
+        };
+
+        if (auto res = draw_outlines(draw_outlines, root, 0); !res) return res;
+
+        // The inspector panel is always dark, so its text stays light even
+        // when the application uses a light theme.
+        const auto foreground   = color { 232, 235, 240, 255 };
+        const auto muted        = color { 150, 158, 170, 255 };
+        const auto panel_bg     = color { 16, 18, 22, 236 };
+        const auto panel_border = color { 70, 78, 90, 220 };
+
+        // A small chip above the hovered widget names it without requiring the
+        // pointer to travel to the panel.
+        if (hovered != nullptr and !hovered->id.empty())
+        {
+            const auto label = ellipsize(hovered->id.view(), 48);
+            auto       spec  = font_spec { .role = font_role::caption };
+
+            if (auto font = get_font_covering(spec, label))
+                if (auto entry = get_text_texture(label, *font, foreground))
+                {
+                    const auto text_size
+                        = vec2 { (*entry)->size.x / scale, (*entry)->size.y / scale };
+                    const auto chip = vec2 { text_size.x + 12.F, text_size.y + 6.F };
+
+                    auto x = std::clamp(hovered_bounds.position.x, 4.F,
+                                        std::max(4.F, viewport.x - chip.x - 4.F));
+                    auto y = hovered_bounds.position.y - chip.y - 2.F;
+                    if (y < 4.F)
+                        y = std::min(std::max(4.F, viewport.y - chip.y - 4.F),
+                                     hovered_bounds.bottom() + 2.F);
+                    y = std::max(4.F, y);
+
+                    const auto chip_rect = rect { x, y, chip.x, chip.y };
+                    if (auto res
+                        = fill_rounded(renderer, to_physical(chip_rect), 4.F * scale, panel_bg);
+                        !res)
+                        return res;
+                    if (auto res
+                        = draw_border(to_physical(chip_rect), 4.F * scale, hover_color, line_width);
+                        !res)
+                        return res;
+
+                    const SDL_FRect destination {
+                        std::round((x + 6.F) * scale),
+                        std::round((y + 3.F) * scale),
+                        (*entry)->size.x,
+                        (*entry)->size.y,
+                    };
+
+                    if (!SDL_RenderTexture(renderer, (*entry)->texture, nullptr, &destination))
+                        return sleet::sdl_error { "Failed to draw the inspector label." }
+                            .unexpected();
+                }
+        }
+
+        // Keep the details panel usable on small windows, but do not let it
+        // consume the entire frame.
+        if (viewport.x < 240.F or viewport.y < 120.F) return {};
+
+        const auto panel_width
+            = std::min(std::clamp(viewport.x * 0.38F, 280.F, 420.F), viewport.x - 24.F);
+        if (panel_width < 200.F) return {};
+
+        auto       lines    = std::vector<std::string> {};
+        const auto add_line = [&lines, panel_width](std::string line)
+        {
+            const auto max_bytes
+                = static_cast<std::size_t>(std::max(12.F, (panel_width - 28.F) / 6.4F));
+            lines.push_back(ellipsize(line, max_bytes));
+        };
+
+        if (hovered != nullptr)
+        {
+            add_line(std::format("{}   {}", widget::node_kind_to_string(hovered->kind),
+                                 control_kind_name(hovered->control)));
+            add_line(std::format("id      {}", hovered->id.view()));
+            add_line(std::format("rect    {:.0f}, {:.0f}   {:.0f} x {:.0f}",
+                                 hovered_bounds.position.x, hovered_bounds.position.y,
+                                 hovered_bounds.size.x, hovered_bounds.size.y));
+            add_line(std::format("depth   {}   parent {}", hovered_depth,
+                                 hovered->parent != nullptr ? hovered->parent->id.view()
+                                                            : std::string_view { "-" }));
+
+            auto       flags    = std::string {};
+            const auto add_flag = [&flags](std::string_view name)
+            {
+                if (!flags.empty()) flags += ", ";
+                flags += name;
+            };
+
+            if (hovered->disabled) add_flag("disabled");
+            if (hovered->focusable) add_flag("focusable");
+            if (hovered->floating) add_flag("floating");
+            if (hovered->scrollable) add_flag("scrollable");
+            if (hovered->modal) add_flag("modal");
+            if (hovered->multiline) add_flag("multiline");
+            if (hovered->selected) add_flag("selected");
+            if (hovered->checked) add_flag("checked");
+            add_line(std::format("flags   {}", flags.empty() ? "none" : flags));
+
+            if (!hovered->action.empty()) add_line(std::format("action  {}", hovered->action));
+            if (!hovered->text.empty()) add_line(std::format("text    {}", hovered->text));
+            if (hovered->origin.file_name() != nullptr)
+                add_line(std::format("source  {}:{}", hovered->origin.file_name(),
+                                     hovered->origin.line()));
+        }
+        else
+        {
+            add_line(std::format("{}   {}", widget::node_kind_to_string(root.kind),
+                                 control_kind_name(root.control)));
+            add_line(std::format("id      {}", root.id.view()));
+            add_line(std::format("rect    {:.0f}, {:.0f}   {:.0f} x {:.0f}", layout.root.position.x,
+                                 layout.root.position.y, layout.root.size.x, layout.root.size.y));
+            add_line(std::format("nodes   {}", layout.rects.size()));
+            add_line("Hover a widget to inspect it.");
+        }
+
+        auto spec   = font_spec { .role = font_role::caption };
+        auto line_h = 14.F;
+        if (auto font = get_font(spec))
+            line_h = std::max(12.F, static_cast<float>(TTF_GetFontHeight(*font)) / scale);
+
+        const auto padding  = 12.F;
+        const auto title_h  = line_h + 2.F;
+        const auto line_gap = 2.F;
+        const auto max_lines
+            = static_cast<std::size_t>(std::max(1.F, (viewport.y - 96.F) / (line_h + line_gap)));
+        if (lines.size() > max_lines) lines.resize(max_lines);
+
+        const auto panel_height = padding + title_h + 8.F + 1.F + 8.F
+                                + (static_cast<float>(lines.size()) * (line_h + line_gap)) + 8.F
+                                + line_h + padding;
+
+        const auto x     = std::max(8.F, viewport.x - panel_width - 12.F);
+        const auto y     = 12.F;
+        const auto panel = rect { x, y, panel_width, panel_height };
+
+        if (auto res = fill_rounded(renderer, to_physical(panel), 7.F * scale, panel_bg); !res)
+            return res;
+        if (auto res = draw_border(to_physical(panel), 7.F * scale, panel_border, line_width); !res)
+            return res;
+        if (auto res = fill_raw(
+                renderer, to_physical(rect { x, y + 6.F, 3.F, panel_height - 12.F }), hover_color);
+            !res)
+            return res;
+
+        const auto draw_line = [&](float tx, float ty, std::string_view text,
+                                   const font_spec &text_spec, color fg) -> kei::result<>
+        {
+            auto font = get_font_covering(text_spec, text);
+            if (!font) return std::move(font.error()).unexpected();
+
+            auto entry = get_text_texture(text, *font, fg);
+            if (!entry) return std::move(entry.error()).unexpected();
+
+            const SDL_FRect destination {
+                std::round(tx * scale),
+                std::round(ty * scale),
+                (*entry)->size.x,
+                (*entry)->size.y,
+            };
+
+            if (!SDL_RenderTexture(renderer, (*entry)->texture, nullptr, &destination))
+                return sleet::sdl_error { "Failed to draw the inspector panel." }.unexpected();
+            return {};
+        };
+
+        auto cursor_y = y + padding;
+        if (auto res = draw_line(
+                x + 14.F, cursor_y, "SLEET INSPECTOR",
+                font_spec { .role = font_role::caption, .weight = font_weight::bold }, hover_color);
+            !res)
+            return res;
+
+        cursor_y += title_h + 6.F;
+        if (auto res
+            = fill_raw(renderer, to_physical(rect { x + 14.F, cursor_y, panel_width - 28.F, 1.F }),
+                       color { 60, 66, 76, 220 });
+            !res)
+            return res;
+
+        cursor_y += 8.F;
+        for (const auto &line : lines)
+        {
+            if (auto res = draw_line(x + 14.F, cursor_y, line, spec, foreground); !res) return res;
+            cursor_y += line_h + line_gap;
+        }
+
+        cursor_y += 4.F;
+        if (auto res = draw_line(x + 14.F, cursor_y, "F12 or Ctrl+Shift+I to close", spec, muted);
+            !res)
+            return res;
+
+        return {};
+    }
+
+
+    [[nodiscard]]
     auto draw_node(const node_data &node, const widget::layout_result &layout) -> kei::result<>
     {
         if (!node.visible) return {};
@@ -2867,6 +3161,7 @@ auto sleet::render_context::render(const widget::node_data     &root,
 
     if (result) result = m_impl->draw_tooltip();
     if (result) result = m_impl->draw_toasts();
+    if (result) result = m_impl->draw_inspector(root, layout);
 
     const bool cleared = SDL_SetRenderClipRect(m_impl->renderer, nullptr);
 
@@ -2930,6 +3225,12 @@ void sleet::render_context::clear_tooltip() noexcept
 
 void sleet::render_context::set_toasts(std::vector<toast_message> toasts)
 { m_impl->toasts = std::move(toasts); }
+
+void sleet::render_context::set_inspector(inspector_state state) noexcept
+{
+    m_impl->inspector_enabled = state.enabled;
+    m_impl->inspector_hovered = std::move(state.hovered);
+}
 
 void sleet::render_context::set_focused(std::optional<widget::widget_id> id) noexcept
 { m_impl->focused = std::move(id); }

@@ -11,7 +11,9 @@ spacers, and badges, plus an Elm-style application runtime with focus,
 IME-aware text editing and undo/redo, keyboard navigation, smooth scrolling
 with proportional scrollbars, eased interaction transitions, floating
 overlays, stable widget ids, themes, platform font-family selection with
-script-aware fallback, and high-DPI antialiased rendering.
+script-aware fallback, system theme and machine information, clipboard and
+window controls, screenshots, file drag-and-drop, touch input, a passive
+debug-build inspector, and high-DPI antialiased rendering.
 
 ## Documentation
 

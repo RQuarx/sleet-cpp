@@ -39,6 +39,17 @@ namespace sleet
     };
 
 
+    /// Diagnostic overlay state for the built-in widget inspector.
+    struct inspector_state
+    {
+        bool enabled = false;
+
+        /// The widget under the pointer, or \c std::nullopt when the pointer is
+        /// outside the window.
+        std::optional<widget::widget_id> hovered;
+    };
+
+
     /// One laid-out line of text. Offsets are byte positions in the source,
     /// and the end excludes the line break.
     struct text_line
@@ -124,6 +135,10 @@ namespace sleet
 
         /// Sets the transient notifications painted above everything else.
         void set_toasts(std::vector<toast_message> toasts);
+
+        /// Enables or disables the widget inspector overlay.
+        /// \param state The overlay state, including the hovered widget.
+        void set_inspector(inspector_state state) noexcept;
 
         /// Sets the widget that owns keyboard focus. Focused widgets draw a
         /// focus-colored border.

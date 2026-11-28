@@ -192,9 +192,10 @@ namespace
     {
         auto header = row()[column()[label("Sleet widget gallery") | text_size(28.F)
                                          | text_role(font_role::heading) | text_color(0xF3F5F8_rgb),
-                                     muted("Every built-in widget in one interactive window.")]
+                                     muted("Every built-in widget in one interactive window. "
+                                           "F12 toggles the inspector.")]
                                 | gap(2.F),
-                            spacer(), badge("v1.9.0")]
+                            spacer(), badge("v1.10.0")]
                     | gap(12.F) | width(sizing::fill()) | valign(align::center);
 
 

@@ -15,10 +15,11 @@ tests = {
   'scroll':        'scroll.cc',
   'theme':         'theme.cc',
   'widgets':       'widgets.cc',
+  'system':        'system.cc',
 }
 
 foreach name, source : tests
   test_exe = executable(name, source, dependencies: test_dependencies)
   test(name, test_exe,
-       env: [ 'SDL_VIDEODRIVER=dummy', 'SDL_RENDER_DRIVER=software' ])
+       env: [ 'SDL_VIDEODRIVER=dummy', 'SDL_RENDER_DRIVER=software', 'SLEET_INSPECTOR=0' ])
 endforeach

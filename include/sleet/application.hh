@@ -3,6 +3,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <format>
@@ -11,6 +12,7 @@
 #include <optional>
 #include <print>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -26,6 +28,7 @@
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_render.h>
+#include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 #include <SDL3_ttf/SDL_ttf.h>
@@ -34,6 +37,7 @@
 #include "sleet/error.hh"
 #include "sleet/render_context.hh"
 #include "sleet/shortcut.hh"
+#include "sleet/system.hh"
 #include "sleet/traits.hh"
 #include "sleet/widget/control.hh"
 #include "sleet/widget/layout.hh"
@@ -42,8 +46,30 @@
 #include "sleet/widget/theme.hh"
 
 
+/// Whether the built-in inspector is available without an explicit opt-in.
+/// Debug builds enable it; release builds leave it off until the application
+/// calls \c set_inspector_enabled. Define this to 0 or 1 before including the
+/// header to override the default. Set the \c SLEET_INSPECTOR environment
+/// variable to \c 0 at runtime to start with the overlay hidden.
+#if !defined(SLEET_ENABLE_INSPECTOR)
+#    if defined(NDEBUG)
+#        define SLEET_ENABLE_INSPECTOR 0
+#    else
+#        define SLEET_ENABLE_INSPECTOR 1
+#    endif
+#endif
+
+
 namespace sleet
 {
+    /// How the application window is presented.
+    enum class window_mode : std::uint8_t
+    {
+        windowed,
+        borderless,
+        fullscreen,
+    };
+
     /// An input event from the framework. It carries the hit-tested widget and
     /// the nearest \c on_click action, which lets an Elm-style \c update turn
     /// it into a message.
@@ -52,6 +78,10 @@ namespace sleet
     /// \c text_edit and \c submit, a combo box reports \c selection_changed, a
     /// slider reports \c slider_changed, and keyboard activation of a button,
     /// checkbox, toggle, or radio button reports \c activate.
+    ///
+    /// System events report file drags, platform appearance changes, and
+    /// window focus changes. Pointer events produced by touch input set
+    /// \c touch.
     struct event
     {
         enum class kind : std::uint8_t
@@ -70,6 +100,12 @@ namespace sleet
             selection_changed,
             slider_changed,
             activate,
+            file_hovered,
+            file_dropped,
+            file_hover_left,
+            text_dropped,
+            system_theme_changed,
+            window_focus_changed,
         };
 
 
@@ -86,7 +122,17 @@ namespace sleet
         std::uint8_t  button    = 0;
         std::uint16_t modifiers = 0;
         bool          repeat    = false;
+        bool          touch     = false;
         std::string   text;
+
+        /// The file path reported by \c file_dropped.
+        std::string path;
+
+        /// The platform appearance reported by \c system_theme_changed.
+        sleet::system_theme appearance = sleet::system_theme::unknown;
+
+        /// Whether \c window_focus_changed reports gained or lost focus.
+        bool focused = false;
 
         /// The selected row keys reported by a multi-select list, table, or
         /// tree. Row keys are their actions, or their text when no action is
@@ -531,6 +577,13 @@ namespace sleet
             m_text_cursor    = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
             m_pointer_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
             m_move_cursor    = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
+
+            if (const char *inspector = std::getenv("SLEET_INSPECTOR");
+                inspector != nullptr and inspector[0] != '\0')
+            {
+                const auto value    = std::string_view { inspector };
+                m_inspector_enabled = value != "0" and value != "false" and value != "off";
+            }
         }
 
         ~application()
@@ -699,6 +752,220 @@ namespace sleet
         { m_tooltip_delay_ms = milliseconds; }
 
 
+        /// Returns the platform's current light or dark appearance.
+        [[nodiscard]]
+        auto system_theme() const -> sleet::system_theme
+        { return query_system_theme(); }
+
+
+        /// Returns platform, CPU, memory, display, renderer, and SDL version
+        /// information. The application must be constructed before the
+        /// renderer name is available.
+        [[nodiscard]]
+        auto system_information() const -> sleet::system_information
+        {
+            auto result = query_system_information();
+            if (m_renderer != nullptr)
+                if (const char *name = SDL_GetRendererName(m_renderer.get()); name != nullptr)
+                    result.renderer = name;
+            return result;
+        }
+
+
+        /// Returns the current clipboard text, or an empty string when the
+        /// clipboard is empty or unavailable.
+        [[nodiscard]]
+        auto clipboard_text() const -> std::string
+        {
+            char *text = SDL_GetClipboardText();
+            if (text == nullptr) return {};
+
+            auto result = std::string { text };
+            SDL_free(text);
+            return result;
+        }
+
+
+        /// Replaces the clipboard text.
+        void set_clipboard_text(std::string_view text)
+        {
+            const auto copy = std::string { text };
+            SDL_SetClipboardText(copy.c_str());
+        }
+
+
+        /// Changes the window title at runtime.
+        void set_window_title(std::string_view title)
+        {
+            if (m_window == nullptr) return;
+            const auto copy = std::string { title };
+            SDL_SetWindowTitle(m_window.get(), copy.c_str());
+        }
+
+
+        /// Switches between a normal, borderless, and fullscreen window.
+        void set_window_mode(window_mode mode)
+        {
+            if (m_window == nullptr) return;
+
+            switch (mode)
+            {
+            case window_mode::windowed:
+                SDL_SetWindowFullscreen(m_window.get(), false);
+                SDL_SetWindowBordered(m_window.get(), true);
+                break;
+            case window_mode::borderless:
+                SDL_SetWindowFullscreen(m_window.get(), false);
+                SDL_SetWindowBordered(m_window.get(), false);
+                break;
+            case window_mode::fullscreen:
+                SDL_SetWindowBordered(m_window.get(), true);
+                SDL_SetWindowFullscreen(m_window.get(), true);
+                break;
+            }
+
+            m_redraw_requested = true;
+        }
+
+
+        /// Returns the current window presentation mode.
+        [[nodiscard]]
+        auto get_window_mode() const -> window_mode
+        {
+            if (m_window == nullptr) return window_mode::windowed;
+
+            const auto flags = SDL_GetWindowFlags(m_window.get());
+            if ((flags & SDL_WINDOW_FULLSCREEN) != 0) return window_mode::fullscreen;
+            if ((flags & SDL_WINDOW_BORDERLESS) != 0) return window_mode::borderless;
+            return window_mode::windowed;
+        }
+
+
+        /// Allows or prevents interactive resizing.
+        void set_window_resizable(bool value)
+        {
+            if (m_window != nullptr) SDL_SetWindowResizable(m_window.get(), value);
+        }
+
+
+        /// Requests a new window size in logical points.
+        void set_window_size(int width, int height)
+        {
+            if (m_window == nullptr or width <= 0 or height <= 0) return;
+            SDL_SetWindowSize(m_window.get(), width, height);
+            m_width            = width;
+            m_height           = height;
+            m_redraw_requested = true;
+        }
+
+
+        /// Minimizes the window.
+        void minimize_window()
+        {
+            if (m_window != nullptr) SDL_MinimizeWindow(m_window.get());
+        }
+
+
+        /// Maximizes the window.
+        void maximize_window()
+        {
+            if (m_window != nullptr) SDL_MaximizeWindow(m_window.get());
+        }
+
+
+        /// Restores the window from a minimized or maximized state.
+        void restore_window()
+        {
+            if (m_window != nullptr) SDL_RestoreWindow(m_window.get());
+        }
+
+
+        /// Flashes the taskbar entry or otherwise requests user attention.
+        void request_window_attention()
+        {
+            if (m_window != nullptr) SDL_FlashWindow(m_window.get(), SDL_FLASH_UNTIL_FOCUSED);
+        }
+
+
+        /// Replaces the window icon from tightly packed RGBA8 pixels.
+        /// \param width The icon width in pixels.
+        /// \param height The icon height in pixels.
+        /// \param rgba The pixel data, at least \c width * height * 4 bytes.
+        /// \return An error when the size is invalid or SDL rejects the icon.
+        auto set_window_icon(int width, int height, std::span<const std::uint8_t> rgba)
+            -> kei::result<>
+        {
+            if (m_window == nullptr)
+                return sleet::error { "No window is available for an icon." }.unexpected();
+            if (width <= 0 or height <= 0
+                or rgba.size() < static_cast<std::size_t>(width) * height * 4)
+                return sleet::error { "The window icon has an invalid size." }.unexpected();
+
+            auto *surface
+                = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32,
+                                        const_cast<std::uint8_t *>(rgba.data()), width * 4);
+            if (surface == nullptr)
+                return sleet::sdl_error { "Failed to create the window icon surface." }
+                    .unexpected();
+
+            const auto applied = SDL_SetWindowIcon(m_window.get(), surface);
+            SDL_DestroySurface(surface);
+
+            if (!applied)
+                return sleet::sdl_error { "Failed to apply the window icon." }.unexpected();
+            return {};
+        }
+
+
+        /// Saves the current render target as a PNG.
+        ///
+        /// The frame is read from the renderer's current target on the
+        /// event-loop thread. Call it after at least one frame has been
+        /// rendered; the most recent completed frame is captured. Rendering
+        /// continues normally.
+        auto save_screenshot(std::string_view path) -> kei::result<>
+        {
+            if (m_renderer == nullptr)
+                return sleet::error { "No renderer is available for a screenshot." }.unexpected();
+            if (path.empty()) return sleet::error { "The screenshot path is empty." }.unexpected();
+
+            auto *surface = SDL_RenderReadPixels(m_renderer.get(), nullptr);
+            if (surface == nullptr)
+                return sleet::sdl_error { "Failed to read the frame for a screenshot." }
+                    .unexpected();
+
+            const auto filename = std::string { path };
+            const auto saved    = SDL_SavePNG(surface, filename.c_str());
+            SDL_DestroySurface(surface);
+
+            if (!saved)
+                return sleet::sdl_error { "Failed to save the screenshot to '{}'.", filename }
+                    .unexpected();
+            return {};
+        }
+
+
+        /// Shows or hides the built-in widget inspector. Debug builds start
+        /// with it enabled; the \c SLEET_INSPECTOR environment variable can
+        /// override that default. Press F12 or Ctrl/Cmd+Shift+I to toggle it.
+        void set_inspector_enabled(bool value = true) noexcept
+        {
+            if (m_inspector_enabled == value) return;
+            m_inspector_enabled = value;
+            m_redraw_requested  = true;
+        }
+
+
+        /// Returns whether the inspector overlay is currently drawn.
+        [[nodiscard]]
+        auto inspector_enabled() const noexcept -> bool
+        { return m_inspector_enabled; }
+
+
+        /// Flips the inspector overlay.
+        void toggle_inspector() noexcept { set_inspector_enabled(!m_inspector_enabled); }
+
+
         /// Asks the event loop to stop after the current iteration. This is
         /// equivalent to closing the window, but it also works from a
         /// subscription or update callback.
@@ -830,6 +1097,16 @@ namespace sleet
 
         /// Disables easing globally, for accessibility settings.
         bool m_reduced_motion = false;
+
+        /// Whether the built-in inspector overlay is drawn.
+        bool m_inspector_enabled = SLEET_ENABLE_INSPECTOR != 0;
+
+        /// Whether a synthetic pointer event came from touch input.
+        bool m_touch_input = false;
+
+        /// The first active finger, or zero when no touch is down.
+        SDL_FingerID m_touch_finger = 0;
+        bool         m_touch_active = false;
 
         /// How long the pointer must rest before a tooltip appears.
         std::uint32_t m_tooltip_delay_ms = 550;
@@ -3435,6 +3712,7 @@ namespace sleet
             value.x         = point.x;
             value.y         = point.y;
             value.modifiers = static_cast<std::uint16_t>(SDL_GetModState());
+            value.touch     = m_touch_input;
             dispatch(value, current);
         }
 
@@ -3486,6 +3764,7 @@ namespace sleet
                         value.y         = point.y;
                         value.button    = native.button.button;
                         value.modifiers = static_cast<std::uint16_t>(SDL_GetModState());
+                        value.touch     = m_touch_input;
                         dispatch(value, current);
                         return;
                     }
@@ -3503,6 +3782,7 @@ namespace sleet
                     value.y         = point.y;
                     value.button    = native.button.button;
                     value.modifiers = static_cast<std::uint16_t>(SDL_GetModState());
+                    value.touch     = m_touch_input;
                     dispatch(value, current);
                     return;
                 }
@@ -3521,6 +3801,7 @@ namespace sleet
             value.y    = point.y;
             value.button    = native.button.button;
             value.modifiers = static_cast<std::uint16_t>(SDL_GetModState());
+            value.touch     = m_touch_input;
 
             if (native.button.button == SDL_BUTTON_LEFT and !is_down)
             {
@@ -4122,6 +4403,19 @@ namespace sleet
         {
             if (native.type == SDL_EVENT_KEY_DOWN)
             {
+                const auto is_inspector_chord
+                    = !native.key.repeat
+                  and (native.key.key == SDLK_F12
+                       or (native.key.key == SDLK_I
+                           and (native.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0
+                           and (native.key.mod & SDL_KMOD_SHIFT) != 0));
+
+                if (is_inspector_chord)
+                {
+                    set_inspector_enabled(!m_inspector_enabled);
+                    return;
+                }
+
                 hide_tooltip(current);
                 current.tooltip_hover.reset();
 
@@ -4250,8 +4544,117 @@ namespace sleet
         }
 
 
+        /// Maps the first active finger onto the pointer path. Additional
+        /// fingers are ignored, which keeps touch usable without pretending to
+        /// implement full multi-touch gestures.
+        void handle_finger(session &current, render_context &context, const SDL_Event &native)
+        {
+            const auto &finger = native.tfinger;
+
+            switch (native.type)
+            {
+            case SDL_EVENT_FINGER_DOWN:
+                if (m_touch_active) return;
+                m_touch_active = true;
+                m_touch_finger = finger.fingerID;
+                break;
+            case SDL_EVENT_FINGER_MOTION:
+                if (!m_touch_active or finger.fingerID != m_touch_finger) return;
+                break;
+            case SDL_EVENT_FINGER_UP:
+            case SDL_EVENT_FINGER_CANCELED:
+                if (!m_touch_active or finger.fingerID != m_touch_finger) return;
+                break;
+            default: return;
+            }
+
+            const auto x = std::clamp(finger.x, 0.F, 1.F) * static_cast<float>(m_width);
+            const auto y = std::clamp(finger.y, 0.F, 1.F) * static_cast<float>(m_height);
+
+            SDL_Event mouse {};
+            mouse.button.button = SDL_BUTTON_LEFT;
+            mouse.button.clicks = 1;
+            mouse.button.x      = x;
+            mouse.button.y      = y;
+            mouse.motion.x      = x;
+            mouse.motion.y      = y;
+
+            m_touch_input = true;
+
+            if (native.type == SDL_EVENT_FINGER_DOWN)
+            {
+                mouse.type        = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                mouse.button.down = true;
+                handle_pointer_button(current, context, mouse);
+            }
+            else if (native.type == SDL_EVENT_FINGER_MOTION)
+            {
+                mouse.type = SDL_EVENT_MOUSE_MOTION;
+                handle_pointer_move(current, context, mouse);
+            }
+            else
+            {
+                mouse.type        = SDL_EVENT_MOUSE_BUTTON_UP;
+                mouse.button.down = false;
+                handle_pointer_button(current, context, mouse);
+                m_touch_active = false;
+                m_touch_finger = 0;
+            }
+
+            m_touch_input = false;
+        }
+
+
+        void handle_drop(session &current, const SDL_Event &native)
+        {
+            auto value = make_event(event::kind::file_hovered, nullptr);
+            value.x    = native.drop.x;
+            value.y    = native.drop.y;
+
+            switch (native.type)
+            {
+            case SDL_EVENT_DROP_BEGIN:
+            case SDL_EVENT_DROP_POSITION: dispatch(value, current); break;
+            case SDL_EVENT_DROP_FILE:
+                value.type = event::kind::file_dropped;
+                if (native.drop.data != nullptr) value.path = native.drop.data;
+                dispatch(value, current);
+                break;
+            case SDL_EVENT_DROP_TEXT:
+                value.type = event::kind::text_dropped;
+                if (native.drop.data != nullptr) value.text = native.drop.data;
+                dispatch(value, current);
+                break;
+            case SDL_EVENT_DROP_COMPLETE:
+                value.type = event::kind::file_hover_left;
+                dispatch(value, current);
+                break;
+            default: break;
+            }
+        }
+
+
+        void handle_system_theme(session &current) const
+        {
+            auto value       = make_event(event::kind::system_theme_changed, nullptr);
+            value.appearance = query_system_theme();
+            dispatch(value, current);
+        }
+
+
         void handle_event(session &current, render_context &context, const SDL_Event &native)
         {
+            // SDL synthesizes mouse events for touch unless the hint is
+            // disabled. The finger path already maps the primary finger, so
+            // ignore the duplicates and keep one click from firing twice.
+            const auto touch_mouse = (native.type == SDL_EVENT_MOUSE_MOTION
+                                      and native.motion.which == SDL_TOUCH_MOUSEID)
+                                  or ((native.type == SDL_EVENT_MOUSE_BUTTON_DOWN
+                                       or native.type == SDL_EVENT_MOUSE_BUTTON_UP)
+                                      and native.button.which == SDL_TOUCH_MOUSEID);
+
+            if (touch_mouse) return;
+
             switch (native.type)
             {
             case SDL_EVENT_QUIT:
@@ -4266,25 +4669,40 @@ namespace sleet
                 break;
 
             case SDL_EVENT_WINDOW_FOCUS_LOST:
-                clear_pointer_state(current);
-                close_all_combos(current);
-
-                // The platform cancels any composition when focus leaves, so
-                // do not keep showing a preedit that can no longer be
-                // committed.
-                current.preedit_id.reset();
-                current.preedit_text.clear();
-                current.preedit_caret = 0;
-                current.dirty         = true;
-
-                if (m_text_input_active)
                 {
-                    SDL_StopTextInput(m_window.get());
-                    m_text_input_active = false;
-                }
-                break;
+                    clear_pointer_state(current);
+                    close_all_combos(current);
+                    m_touch_active = false;
+                    m_touch_finger = 0;
 
-            case SDL_EVENT_WINDOW_FOCUS_GAINED: current.dirty = true; break;
+                    // The platform cancels any composition when focus leaves, so
+                    // do not keep showing a preedit that can no longer be
+                    // committed.
+                    current.preedit_id.reset();
+                    current.preedit_text.clear();
+                    current.preedit_caret = 0;
+                    current.dirty         = true;
+
+                    if (m_text_input_active)
+                    {
+                        SDL_StopTextInput(m_window.get());
+                        m_text_input_active = false;
+                    }
+
+                    auto value    = make_event(event::kind::window_focus_changed, nullptr);
+                    value.focused = false;
+                    dispatch(value, current);
+                    break;
+                }
+
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                {
+                    auto value    = make_event(event::kind::window_focus_changed, nullptr);
+                    value.focused = true;
+                    dispatch(value, current);
+                    current.dirty = true;
+                    break;
+                }
 
             case SDL_EVENT_WINDOW_EXPOSED:
             case SDL_EVENT_WINDOW_RESTORED: current.dirty = true; break;
@@ -4308,6 +4726,22 @@ namespace sleet
             case SDL_EVENT_TEXT_INPUT: handle_text_input(current, native); break;
 
             case SDL_EVENT_TEXT_EDITING: handle_text_editing(current, native); break;
+
+            case SDL_EVENT_SYSTEM_THEME_CHANGED:
+                handle_system_theme(current);
+                current.dirty = true;
+                break;
+
+            case SDL_EVENT_DROP_BEGIN:
+            case SDL_EVENT_DROP_POSITION:
+            case SDL_EVENT_DROP_FILE:
+            case SDL_EVENT_DROP_TEXT:
+            case SDL_EVENT_DROP_COMPLETE: handle_drop(current, native); break;
+
+            case SDL_EVENT_FINGER_DOWN:
+            case SDL_EVENT_FINGER_MOTION:
+            case SDL_EVENT_FINGER_UP:
+            case SDL_EVENT_FINGER_CANCELED: handle_finger(current, context, native); break;
 
             default: break;
             }
@@ -4637,6 +5071,10 @@ namespace sleet
             // presented frame passes.
             sync_text_input(current);
             sync_text_input_area(current, context);
+
+            context.set_inspector(
+                { .enabled = m_inspector_enabled,
+                  .hovered = m_inspector_enabled ? current.pointer_target : std::nullopt });
 
             if (auto result = context.render(*current.tree, *current.layout); !result)
             {
