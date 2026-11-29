@@ -898,7 +898,8 @@ namespace sleet
             if (m_window == nullptr)
                 return sleet::error { "No window is available for an icon." }.unexpected();
             if (width <= 0 or height <= 0
-                or rgba.size() < static_cast<std::size_t>(width) * height * 4)
+                or rgba.size()
+                       < static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4)
                 return sleet::error { "The window icon has an invalid size." }.unexpected();
 
             auto *surface

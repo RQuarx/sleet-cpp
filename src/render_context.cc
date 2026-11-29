@@ -3163,9 +3163,10 @@ struct sleet::render_context::impl
         };
 
         const auto *selected = inspector_selected ? root.find(*inspector_selected) : nullptr;
-        const auto *hovered  = inspector_row_hovered
-                                 ? root.find(*inspector_row_hovered)
-                                 : (inspector_hovered ? root.find(*inspector_hovered) : nullptr);
+        const auto *hovered_node
+            = inspector_row_hovered
+                ? root.find(*inspector_row_hovered)
+                : (inspector_hovered ? root.find(*inspector_hovered) : nullptr);
 
         // Outlines stay behind the panel so the page remains readable. The
         // selected and hovered nodes are painted last and therefore win over
@@ -3180,10 +3181,13 @@ struct sleet::render_context::impl
             if (bounds == nullptr) return {};
 
             const bool is_selected = selected == &node;
-            const bool is_hovered  = !is_selected and hovered == &node;
-            const auto tint        = is_selected ? selected_color
-                                   : is_hovered  ? hover_color
-                                                 : palette[depth % std::size(palette)];
+            const bool is_hovered  = !is_selected and hovered_node == &node;
+            const auto tint        = is_selected
+                                         ? selected_color
+                                     : is_hovered
+                                         ? hover_color
+                                         : palette[static_cast<std::size_t>(depth)
+                                                   % std::size(palette)];
 
             if (is_selected)
                 selected_bounds = *bounds;
@@ -3533,7 +3537,8 @@ struct sleet::render_context::impl
                         return res;
                 }
 
-                const auto disclosure_x = row.position.x + 6.F + (entry.depth * indent);
+                const auto disclosure_x
+                    = row.position.x + 6.F + (static_cast<float>(entry.depth) * indent);
                 if (entry.has_children)
                 {
                     const auto cx      = disclosure_x + 4.F;
@@ -4101,7 +4106,8 @@ auto sleet::render_context::inspector_pointer_down(float x, float y, int clicks)
 
     const auto &entry      = m_impl->inspector_hierarchy[m_impl->inspector_visible[*row_index]];
     const auto  row        = m_impl->inspector_row_rect(*row_index);
-    const auto  disclosure = rect { row.position.x + 6.F + (entry.depth * inspector_row_indent),
+    const auto  disclosure
+        = rect { row.position.x + 6.F + (static_cast<float>(entry.depth) * inspector_row_indent),
                                     row.position.y, inspector_disclosure_width, row.size.y };
 
     if (entry.has_children and disclosure.contains({ x, y }))
