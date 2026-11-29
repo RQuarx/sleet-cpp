@@ -438,6 +438,13 @@ namespace
         /// Editors append an empty line after a trailing newline so the caret
         /// has a line to sit on. Labels do not, so the variants stay separate.
         bool trailing_line = false;
+
+        /// Missing glyphs are measured with a fallback face chosen from these
+        /// inputs, so specs that share a primary face can still produce
+        /// different line widths.
+        std::string fallback_family;
+        int         fallback_weight = 400;
+        bool        fallback_italic = false;
     };
 
 
@@ -448,6 +455,9 @@ namespace
         text_wrap_mode   wrap          = text_wrap_mode::wrap;
         float            width_limit   = -1.F;
         bool             trailing_line = false;
+        std::string_view fallback_family;
+        int              fallback_weight = 400;
+        bool             fallback_italic = false;
     };
 
 
@@ -464,6 +474,12 @@ namespace
             if (lhs.width_limit != rhs.width_limit) return lhs.width_limit < rhs.width_limit;
             if (lhs.trailing_line != rhs.trailing_line)
                 return lhs.trailing_line < rhs.trailing_line;
+            if (lhs.fallback_family != rhs.fallback_family)
+                return lhs.fallback_family < rhs.fallback_family;
+            if (lhs.fallback_weight != rhs.fallback_weight)
+                return lhs.fallback_weight < rhs.fallback_weight;
+            if (lhs.fallback_italic != rhs.fallback_italic)
+                return lhs.fallback_italic < rhs.fallback_italic;
             if (lhs.font != rhs.font) return std::less<const TTF_Font *> {}(lhs.font, rhs.font);
             return std::string_view { lhs.text } < rhs.text;
         }
@@ -1440,8 +1456,25 @@ struct sleet::render_context::impl
             = width_limit.transform([](float width) noexcept { return std::max(0.F, width); });
         if (wrap == text_wrap_mode::no_wrap) limit.reset();
 
-        const auto lookup
-            = wrap_key_view { text, *primary, wrap, limit.value_or(-1.F), trailing_line };
+        // Mirror the fallback inputs used by get_font_covering(). The primary
+        // face alone does not identify them: two specs can open the same face
+        // and still resolve missing glyphs differently.
+        const auto &role_face       = theme.fonts.face(spec.role);
+        const auto  fallback_family = spec.family.empty() ? role_face.family : spec.family;
+        const auto  fallback_weight
+            = static_cast<int>(spec.weight.value_or(widget::font_weight::normal));
+        const auto fallback_italic = spec.attribute.has(widget::text_attribute::italic);
+
+        const auto lookup = wrap_key_view {
+            .text            = text,
+            .font            = *primary,
+            .wrap            = wrap,
+            .width_limit     = limit.value_or(-1.F),
+            .trailing_line   = trailing_line,
+            .fallback_family = fallback_family,
+            .fallback_weight = fallback_weight,
+            .fallback_italic = fallback_italic,
+        };
 
         if (auto it = wrap_cache.find(lookup); it != wrap_cache.end())
         {
@@ -1466,7 +1499,16 @@ struct sleet::render_context::impl
         }
 
         auto [it, inserted] = wrap_cache.emplace(
-            wrap_key { std::string { text }, *primary, wrap, lookup.width_limit, trailing_line },
+            wrap_key {
+                .text            = std::string { text },
+                .font            = *primary,
+                .wrap            = wrap,
+                .width_limit     = lookup.width_limit,
+                .trailing_line   = trailing_line,
+                .fallback_family = std::string { fallback_family },
+                .fallback_weight = fallback_weight,
+                .fallback_italic = fallback_italic,
+            },
             wrap_entry {});
         (void)inserted;
 
