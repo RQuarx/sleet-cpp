@@ -10,13 +10,13 @@ floating overlays, wrapping, theme fallback, easing and animated values, text
 editing, widget factories, scrollbar geometry, system queries, and an SDL
 software-renderer smoke test. Rendering tests check antialiased rounded corners,
 eased interaction blending, scrollbar painting, inspector outlines, sidebar
-trees, selection, keyboard navigation, and wheel scrolling, and that floating
-content paints above normal flow. Application tests drive focus traversal, text
-input, undo/redo, IME commit, disabled controls, combo boxes, sliders, wheel
-scrolling, file drops, system-theme and focus events, touch mapping, runtime
-window helpers, screenshots, inspector toggling, and inspector input capture
-through the real event loop. Rendering and application tests are skipped
-automatically when no system font or renderer is available.
+trees, rich row labels, selection, keyboard navigation, and wheel scrolling,
+and that floating content paints above normal flow. Application tests drive
+focus traversal, text input, undo/redo, IME commit, disabled controls, combo
+boxes, sliders, wheel scrolling, file drops, system-theme and focus events,
+touch mapping, runtime window helpers, screenshots, inspector toggling, and
+inspector input capture through the real event loop. Rendering and application
+tests are skipped automatically when no system font or renderer is available.
 
 Tests run with `SLEET_INSPECTOR=0` so the debug-build overlay does not cover
 pixels that rendering assertions inspect. The inspector has explicit rendering,

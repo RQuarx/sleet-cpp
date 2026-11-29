@@ -139,6 +139,14 @@ and details for the selected node: kind, control, id, rectangle, depth, parent,
 flags, action, text, and source location. Details follow the pinned node first,
 then the node hovered in the page, then the row hovered in the tree.
 
+Each tree row starts with the node kind and control, followed by an explicit id,
+the widget text, or its action. Muted metadata follows: the resolved rectangle,
+text and action when the primary label does not already show them, non-default
+flags such as hidden, disabled, focusable, floating, scrollable, modal,
+multiline, selected, checked, multi-select, or backdrop, and the source
+location. Rows truncate to the panel width; the details section repeats every
+field in full for the pinned or hovered node.
+
 Click a row to pin it; the selected node gets an amber outline and fill, and the
 row stays highlighted. Click a disclosure triangle, or double-click a row, to
 expand or collapse its children. The wheel scrolls a long tree. Up and Down move

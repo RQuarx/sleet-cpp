@@ -116,6 +116,48 @@ namespace
     }
 
 
+    [[nodiscard]]
+    auto node_source(const node_data &node) -> std::optional<std::string>
+    {
+        if (node.origin.file_name() == nullptr or node.origin.file_name()[0] == '\0')
+            return std::nullopt;
+
+        return std::format("{}:{}", file_stem(node.origin.file_name()), node.origin.line());
+    }
+
+
+    [[nodiscard]]
+    auto node_id_is_generated(std::string_view id) noexcept -> bool
+    { return id.find("::") != std::string_view::npos and id.find('@') != std::string_view::npos; }
+
+
+    [[nodiscard]]
+    auto node_flags(const node_data &node) -> std::string
+    {
+        auto flags    = std::string {};
+        auto add_flag = [&flags](std::string_view name)
+        {
+            if (!flags.empty()) flags += ',';
+            flags += name;
+        };
+
+        if (!node.visible) add_flag("hidden");
+        if (node.disabled) add_flag("disabled");
+        if (node.focusable) add_flag("focus");
+        if (node.floating) add_flag("float");
+        if (node.scrollable) add_flag("scroll");
+        if (node.modal) add_flag("modal");
+        if (node.multiline) add_flag("multiline");
+        if (node.selected) add_flag("selected");
+        if (node.checked) add_flag("checked");
+        if (node.multi_select) add_flag("multi");
+        if (node.backdrop) add_flag("backdrop");
+
+        if (flags.empty()) return flags;
+        return std::format("[{}]", flags);
+    }
+
+
     /// A compact tree label: kind, control, and either an explicit id, the
     /// node text, its action, or the source location for generated ids.
     [[nodiscard]]
@@ -126,21 +168,74 @@ namespace
             label += std::format(":{}", control_kind_name(node.control));
 
         const auto id = node.id.view();
-        const bool generated
-            = id.find("::") != std::string_view::npos and id.find('@') != std::string_view::npos;
 
-        if (!generated)
+        if (!node_id_is_generated(id))
             label += std::format("  #{}", id);
         else if (!node.text.empty())
             label += std::format("  \"{}\"",
                                  sleet::widget::sanitize_single_line(ellipsize(node.text, 28)));
         else if (!node.action.empty())
             label += std::format("  -> {}", node.action);
-        else if (node.origin.file_name() != nullptr)
-            label += std::format("  {}:{}", file_stem(node.origin.file_name()), node.origin.line());
+        else if (const auto source = node_source(node))
+            label += std::format("  {}", *source);
 
         if (!node.visible) label += "  (hidden)";
         return label;
+    }
+
+
+    /// A richer one-line tree label. The primary part identifies the node and
+    /// the meta parts add its resolved rectangle, flags, text, action, and
+    /// source location.
+    struct node_row_text
+    {
+        std::string              primary;
+        std::vector<std::string> meta;
+    };
+
+
+    [[nodiscard]]
+    auto node_row_label(const node_data &node, const rect *bounds) -> node_row_text
+    {
+        auto primary = std::string { sleet::widget::node_kind_to_string(node.kind) };
+        if (node.control != sleet::widget::control_kind::none)
+            primary += std::format(":{}", control_kind_name(node.control));
+
+        const auto id                = node.id.view();
+        const auto generated         = node_id_is_generated(id);
+        auto       text_in_primary   = false;
+        auto       action_in_primary = false;
+
+        if (!generated)
+            primary += std::format("  #{}", id);
+        else if (!node.text.empty())
+        {
+            primary += std::format("  \"{}\"",
+                                   sleet::widget::sanitize_single_line(ellipsize(node.text, 32)));
+            text_in_primary = true;
+        }
+        else if (!node.action.empty())
+        {
+            primary          += std::format("  -> {}", ellipsize(node.action, 32));
+            action_in_primary = true;
+        }
+
+        auto meta = std::vector<std::string> {};
+        if (bounds != nullptr)
+            meta.push_back(std::format("{:.0f}x{:.0f}@{:.0f},{:.0f}", bounds->size.x,
+                                       bounds->size.y, bounds->position.x, bounds->position.y));
+
+        // The primary part already carries the text or action for generated
+        // ids, so only add the missing one.
+        if (!node.text.empty() and !text_in_primary)
+            meta.push_back(std::format(
+                "\"{}\"", sleet::widget::sanitize_single_line(ellipsize(node.text, 32))));
+        if (!node.action.empty() and !action_in_primary)
+            meta.push_back(std::format("-> {}", ellipsize(node.action, 32)));
+        if (auto flags = node_flags(node); !flags.empty()) meta.push_back(std::move(flags));
+        if (const auto source = node_source(node)) meta.push_back(*source);
+
+        return { std::move(primary), std::move(meta) };
     }
 
 
@@ -2947,9 +3042,10 @@ struct sleet::render_context::impl
             auto font = get_font_covering(spec, text);
             if (!font) return 0.F;
 
-            auto entry = get_text_texture(text, *font, foreground);
-            if (!entry) return 0.F;
-            return (*entry)->size.x / scale;
+            int width  = 0;
+            int height = 0;
+            if (!TTF_GetStringSize(*font, text.data(), text.size(), &width, &height)) return 0.F;
+            return static_cast<float>(width) / scale;
         };
 
         const auto *selected = inspector_selected ? root.find(*inspector_selected) : nullptr;
@@ -3072,7 +3168,7 @@ struct sleet::render_context::impl
 
         const auto padding = 12.F;
         const auto panel_width
-            = std::min(std::clamp(viewport.x * 0.42F, 340.F, 520.F), viewport.x - 24.F);
+            = std::min(std::clamp(viewport.x * 0.46F, 360.F, 620.F), viewport.x - 24.F);
         if (panel_width < 260.F)
         {
             inspector_panel.reset();
@@ -3328,7 +3424,7 @@ struct sleet::render_context::impl
                     }
                 }
 
-                auto label = node_short_label(*entry.node);
+                const auto row_text = node_row_label(*entry.node, layout.find(entry.id));
 
                 const auto text_x               = disclosure_x + 12.F;
                 const auto text_width_available = row.right() - text_x - 6.F;
@@ -3336,15 +3432,50 @@ struct sleet::render_context::impl
 
                 const auto max_label_bytes = static_cast<std::size_t>(
                     std::max(8.F, text_width_available / (line_h * 0.55F)));
-                label = ellipsize(label, max_label_bytes);
+                const auto primary = ellipsize(row_text.primary, max_label_bytes);
+                const auto text_y  = row.position.y + ((row_h - line_h) / 2.F);
 
                 auto fg = entry.node->visible ? foreground : muted;
                 if (is_selected) fg = color { 255, 255, 255, 255 };
 
-                if (auto res = draw_text_at(text_x, row.position.y + ((row_h - line_h) / 2.F),
-                                            label, caption, fg);
-                    !res)
-                    return res;
+                if (auto res = draw_text_at(text_x, text_y, primary, caption, fg); !res) return res;
+
+                if (row_text.meta.empty() or primary.size() != row_text.primary.size()) continue;
+
+                auto meta_x = text_x + text_width(primary, caption) + 10.F;
+
+                auto meta_fg
+                    = is_selected ? color { 190, 200, 214, 255 } : color { 126, 134, 146, 255 };
+                if (!entry.node->visible and !is_selected) meta_fg = color { 104, 111, 121, 255 };
+
+                for (const auto &part : row_text.meta)
+                {
+                    const auto available = row.right() - meta_x - 6.F;
+                    if (available <= 10.F) break;
+
+                    const auto width = text_width(part, caption);
+                    if (width <= available)
+                    {
+                        if (auto res = draw_text_at(meta_x, text_y, part, caption, meta_fg); !res)
+                            return res;
+                        meta_x += width + 8.F;
+                        continue;
+                    }
+
+                    // A long final field can still show its beginning instead
+                    // of disappearing entirely.
+                    if (available >= 48.F)
+                    {
+                        const auto max_bytes
+                            = static_cast<std::size_t>(std::max(8.F, available / (line_h * 0.55F)));
+                        if (auto res = draw_text_at(meta_x, text_y, ellipsize(part, max_bytes),
+                                                    caption, meta_fg);
+                            !res)
+                            return res;
+                    }
+
+                    break;
+                }
             }
 
             if (auto res = apply_viewport_clip(); !res) return res;
