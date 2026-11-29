@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_video.h>
@@ -40,7 +43,7 @@ const boost::ut::suite render_tests = []
             SDL_Quit();
         };
 
-        auto *window = SDL_CreateWindow("sleet-render-test", 64, 64, SDL_WINDOW_HIDDEN);
+        auto *window = SDL_CreateWindow("sleet-render-test", 900, 600, SDL_WINDOW_HIDDEN);
         if (window == nullptr)
         {
             cleanup(nullptr, nullptr);
@@ -54,7 +57,7 @@ const boost::ut::suite render_tests = []
             return;
         }
 
-        auto theme = theme::default_dark();
+        auto        theme     = theme::default_dark();
         const auto &body_face = theme.fonts.face(font_role::body);
         if (body_face.path.empty() and body_face.family.empty())
         {
@@ -119,8 +122,7 @@ const boost::ut::suite render_tests = []
                 expect(eq((*measured_lines)[1].end, 5_u));
             }
 
-            auto empty_lines
-                = context.measure_lines({}, font_spec {}, 100.F, text_wrap_mode::wrap);
+            auto empty_lines = context.measure_lines({}, font_spec {}, 100.F, text_wrap_mode::wrap);
             expect(static_cast<bool>(empty_lines));
             if (empty_lines)
             {
@@ -224,18 +226,18 @@ const boost::ut::suite render_tests = []
 
             // A multiline field draws wrapped lines and places its caret on
             // the line that owns the offset.
-            auto area_tree = to_data(column()[text_area("ab\ncd", "notes") | id("notes")
-                                              | width(200.F) | height(80.F)]
-                                     | size(sizing::fill()));
+            auto area_tree = to_data(
+                column()[text_area("ab\ncd", "notes") | id("notes") | width(200.F) | height(80.F)]
+                | size(sizing::fill()));
             expect(static_cast<bool>(area_tree.finalize()));
 
             auto area_layout = calculate_layout(area_tree, measure, { 320.F, 240.F });
             expect(static_cast<bool>(area_layout));
             if (area_layout)
             {
-                const auto area_id = widget_id { "notes" };
-                const auto *area   = area_tree.find(area_id);
-                const auto *bounds = area_layout->find(area_id);
+                const auto  area_id = widget_id { "notes" };
+                const auto *area    = area_tree.find(area_id);
+                const auto *bounds  = area_layout->find(area_id);
                 expect(area != nullptr);
                 expect(bounds != nullptr);
 
@@ -279,9 +281,9 @@ const boost::ut::suite render_tests = []
             expect(static_cast<bool>(trailing_layout));
             if (trailing_layout)
             {
-                const auto trailing_id = widget_id { "trailing" };
-                const auto *trailing   = trailing_tree.find(trailing_id);
-                const auto *bounds     = trailing_layout->find(trailing_id);
+                const auto  trailing_id = widget_id { "trailing" };
+                const auto *trailing    = trailing_tree.find(trailing_id);
+                const auto *bounds      = trailing_layout->find(trailing_id);
                 expect(trailing != nullptr);
                 expect(bounds != nullptr);
 
@@ -824,14 +826,14 @@ const boost::ut::suite render_tests = []
             }
 
             // The inspector draws a diagnostic outline and a details panel.
-            context.set_viewport({ 320.F, 240.F });
+            context.set_viewport({ 900.F, 600.F });
 
             auto inspected = to_data(column()[box() | id("inspect-target") | width(80.F)
                                               | height(40.F) | background(0x00FF00_rgb)]
-                                     | padding(20.F) | size(320.F, 240.F));
+                                     | padding(20.F) | size(900.F, 600.F));
             expect(static_cast<bool>(inspected.finalize()));
 
-            auto inspected_layout = calculate_layout(inspected, measure, { 320.F, 240.F });
+            auto inspected_layout = calculate_layout(inspected, measure, { 900.F, 600.F });
             expect(static_cast<bool>(inspected_layout));
             if (inspected_layout)
             {
@@ -870,6 +872,219 @@ const boost::ut::suite render_tests = []
 
                 context.set_inspector({});
             }
+        }
+        catch (...)
+        {
+            expect(false) << "render_context threw";
+        }
+
+        cleanup(window, renderer);
+    };
+};
+
+
+const boost::ut::suite inspector_tree_tests = []
+{
+    using namespace boost::ut;
+    using namespace sleet::widget;
+    using namespace sleet::literals;
+
+    "the inspector tree supports selection, navigation, and scrolling"_test = []
+    {
+        if (!SDL_Init(SDL_INIT_VIDEO)) return;
+        if (!TTF_Init())
+        {
+            SDL_Quit();
+            return;
+        }
+
+        auto cleanup = [](SDL_Window *window, SDL_Renderer *renderer)
+        {
+            if (renderer != nullptr) SDL_DestroyRenderer(renderer);
+            if (window != nullptr) SDL_DestroyWindow(window);
+            TTF_Quit();
+            SDL_Quit();
+        };
+
+        auto *window = SDL_CreateWindow("sleet-inspector-tree-test", 900, 600, SDL_WINDOW_HIDDEN);
+        if (window == nullptr)
+        {
+            cleanup(nullptr, nullptr);
+            return;
+        }
+
+        auto *renderer = SDL_CreateRenderer(window, nullptr);
+        if (renderer == nullptr)
+        {
+            cleanup(window, nullptr);
+            return;
+        }
+
+        auto        theme     = theme::default_dark();
+        const auto &body_face = theme.fonts.face(font_role::body);
+        if (body_face.path.empty() and body_face.family.empty())
+        {
+            cleanup(window, renderer);
+            return;
+        }
+
+        try
+        {
+            auto context = sleet::render_context { renderer, std::move(theme) };
+            context.set_viewport({ 900.F, 600.F });
+
+            const auto measure
+                = [&context](std::string_view text, const font_spec &font,
+                             std::optional<float> width_limit, sleet::widget::text_wrap_mode wrap)
+            { return context.measure_text(text, font, width_limit, wrap); };
+
+            const auto extra_rows = [&]
+            {
+                auto rows = std::vector<node_data> {};
+                for (auto i = 0; i < 30; i++)
+                {
+                    const auto row_id = std::format("inspect-row-{}", i);
+                    rows.push_back(to_data(
+                        box()[label(std::format("Row {}", i)) | id(std::format("{}-label", row_id))]
+                        | id(row_id) | height(24.F)));
+                }
+                return rows;
+            };
+
+            auto inspected = to_data(
+                column()[box()[label("Child") | id("inspect-child")] | id("inspect-target")
+                             | width(160.F) | height(60.F) | background(0x00FF00_rgb),
+                         button("Action", "inspect-button") | id("inspect-button")][extra_rows]
+                | id("inspect-root") | padding(20.F) | gap(4.F) | size(900.F, 600.F));
+            expect(static_cast<bool>(inspected.finalize()));
+
+            auto inspected_layout = calculate_layout(inspected, measure, { 900.F, 600.F });
+            expect(static_cast<bool>(inspected_layout));
+            if (!inspected_layout)
+            {
+                cleanup(window, renderer);
+                return;
+            }
+
+            context.set_inspector({ .enabled = true, .hovered = widget_id { "inspect-target" } });
+            expect(static_cast<bool>(context.render(inspected, *inspected_layout)));
+
+            const auto panel     = context.inspector_panel_rect();
+            const auto tree_rect = context.inspector_tree_rect();
+            expect(panel.has_value());
+            expect(tree_rect.has_value());
+            if (!panel or !tree_rect)
+            {
+                cleanup(window, renderer);
+                return;
+            }
+
+            expect(panel->position.x > 450.F) << "the inspector panel is not a right sidebar";
+            expect(panel->right() <= 900.F);
+            expect(tree_rect->position.x >= panel->position.x);
+            expect(tree_rect->right() <= panel->right());
+
+            const auto caption_line = context.line_height(font_spec { .role = font_role::caption });
+            expect(caption_line.has_value());
+            const auto row_h = std::max(18.F, caption_line.value_or(14.F) + 6.F);
+            expect(tree_rect->size.y >= row_h * 3.F) << "the tree is too short to browse";
+
+            const auto row_y = [&](std::size_t index)
+            { return tree_rect->position.y + (row_h * (static_cast<float>(index) + 0.5F)); };
+            const auto row_x = tree_rect->position.x + 80.F;
+
+            // Clicking a row pins it and gives the panel keyboard focus.
+            expect(context.inspector_pointer_down(row_x, row_y(1)));
+            expect(context.inspector_pointer_up(row_x, row_y(1)));
+            expect(context.inspector_has_keyboard_focus());
+            expect(context.inspector_selected().has_value());
+            expect(context.inspector_selected() == widget_id { "inspect-target" });
+
+            expect(static_cast<bool>(context.render(inspected, *inspected_layout)));
+
+            auto *selected_pixels = SDL_RenderReadPixels(renderer, nullptr);
+            expect(selected_pixels != nullptr);
+            if (selected_pixels != nullptr)
+            {
+                std::uint8_t r = 0;
+                std::uint8_t g = 0;
+                std::uint8_t b = 0;
+                std::uint8_t a = 0;
+
+                expect(SDL_ReadSurfacePixel(selected_pixels, 100, 20, &r, &g, &b, &a));
+                expect(r > 180 and g > 140 and b < 200)
+                    << "the selected node did not get an amber outline";
+
+                expect(SDL_ReadSurfacePixel(selected_pixels,
+                                            static_cast<int>(tree_rect->right() - 12.F),
+                                            static_cast<int>(row_y(1)), &r, &g, &b, &a));
+                expect(r >= 35 and b >= 55) << "the selected row was not highlighted";
+                SDL_DestroySurface(selected_pixels);
+            }
+
+            // Disclosure triangles toggle children without changing the pin.
+            const auto disclosure_x = tree_rect->position.x + 6.F + 13.F + 4.F;
+            expect(context.inspector_pointer_down(disclosure_x, row_y(1)));
+            expect(context.inspector_pointer_up(disclosure_x, row_y(1)));
+            expect(context.inspector_selected() == widget_id { "inspect-target" });
+
+            // Arrow keys walk the visible rows, collapse, and expand.
+            expect(context.inspector_key(SDLK_DOWN));
+            expect(context.inspector_selected() == widget_id { "inspect-button" });
+            expect(context.inspector_key(SDLK_UP));
+            expect(context.inspector_selected() == widget_id { "inspect-target" });
+
+            expect(context.inspector_pointer_down(disclosure_x, row_y(1)));
+            expect(context.inspector_pointer_up(disclosure_x, row_y(1)));
+            expect(context.inspector_key(SDLK_DOWN));
+            expect(context.inspector_selected() == widget_id { "inspect-child" });
+            expect(context.inspector_key(SDLK_LEFT));
+            expect(context.inspector_selected() == widget_id { "inspect-target" });
+
+            expect(context.inspector_key(SDLK_LEFT));
+            expect(context.inspector_selected() == widget_id { "inspect-target" });
+            expect(context.inspector_key(SDLK_DOWN));
+            expect(context.inspector_selected() == widget_id { "inspect-button" });
+
+            expect(context.inspector_key(SDLK_UP));
+            expect(context.inspector_key(SDLK_RIGHT));
+            expect(context.inspector_key(SDLK_RIGHT));
+            expect(context.inspector_selected() == widget_id { "inspect-child" });
+
+            // Escape returns keyboard ownership to the application.
+            expect(context.inspector_key(SDLK_ESCAPE));
+            expect(!context.inspector_has_keyboard_focus());
+            const auto pinned = context.inspector_selected();
+            expect(!context.inspector_key(SDLK_DOWN));
+            expect(context.inspector_selected() == pinned);
+
+            // A panel press captures the pointer until release, even outside.
+            expect(!context.inspector_pointer_down(5.F, 5.F));
+            expect(!context.inspector_pointer_up(5.F, 5.F));
+            expect(
+                context.inspector_pointer_down(panel->position.x + 20.F, panel->position.y + 5.F));
+            expect(context.inspector_pointer_move(5.F, 5.F));
+            expect(context.inspector_pointer_up(5.F, 5.F));
+            expect(!context.inspector_pointer_move(5.F, 5.F));
+
+            // The wheel scrolls the tree, and hit testing follows the offset.
+            context.inspector_release_focus();
+            expect(context.inspector_pointer_down(row_x, row_y(0)));
+            expect(context.inspector_pointer_up(row_x, row_y(0)));
+            expect(context.inspector_selected() == widget_id { "inspect-root" });
+
+            expect(!context.inspector_wheel(5.F, 5.F, -1.F));
+            expect(context.inspector_wheel(tree_rect->position.x + 40.F,
+                                           tree_rect->position.y + 10.F, -1.F));
+            expect(static_cast<bool>(context.render(inspected, *inspected_layout)));
+
+            expect(context.inspector_pointer_down(tree_rect->position.x + 40.F,
+                                                  tree_rect->position.y + 2.F));
+            expect(context.inspector_selected() == widget_id { "inspect-button" });
+            expect(context.inspector_pointer_up(tree_rect->position.x + 40.F,
+                                                tree_rect->position.y + 2.F));
+
+            context.set_inspector({});
         }
         catch (...)
         {

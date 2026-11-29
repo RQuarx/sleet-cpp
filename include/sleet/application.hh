@@ -953,6 +953,12 @@ namespace sleet
             if (m_inspector_enabled == value) return;
             m_inspector_enabled = value;
             m_redraw_requested  = true;
+
+            if (!value and m_context != nullptr)
+            {
+                m_context->inspector_release_focus();
+                (void)m_context->inspector_pointer_up(-1.F, -1.F);
+            }
         }
 
 
@@ -964,6 +970,15 @@ namespace sleet
 
         /// Flips the inspector overlay.
         void toggle_inspector() noexcept { set_inspector_enabled(!m_inspector_enabled); }
+
+
+        /// Returns the node pinned in the inspector tree, if any.
+        [[nodiscard]]
+        auto inspector_selected() const -> std::optional<widget::widget_id>
+        {
+            if (m_context == nullptr) return std::nullopt;
+            return m_context->inspector_selected();
+        }
 
 
         /// Asks the event loop to stop after the current iteration. This is
@@ -1388,7 +1403,11 @@ namespace sleet
         {
             const auto *focused = current.focused ? find_node(current, *current.focused) : nullptr;
 
-            const auto should_enable = focused != nullptr
+            // The inspector owns the keyboard while it is focused, so the
+            // platform IME must not keep a candidate window open for the page.
+            const auto inspector_focus
+                = m_context != nullptr and m_context->inspector_has_keyboard_focus();
+            const auto should_enable = !inspector_focus and focused != nullptr
                                    and focused->control == widget::control_kind::text_input
                                    and _impl::effectively_visible(*focused);
 
@@ -1486,6 +1505,37 @@ namespace sleet
             if (next == m_current_cursor) return;
             m_current_cursor = next;
             SDL_SetCursor(next == nullptr ? SDL_GetDefaultCursor() : next);
+        }
+
+
+        void use_default_cursor()
+        {
+            if (m_current_cursor == nullptr) return;
+            m_current_cursor = nullptr;
+            SDL_SetCursor(SDL_GetDefaultCursor());
+        }
+
+
+        /// Whether an app gesture owns the pointer. The inspector must not
+        /// steal moves or releases while a drag, scrollbar, pan, selection, or
+        /// press is in flight.
+        [[nodiscard]]
+        static auto pointer_busy(const session &current) noexcept -> bool
+        {
+            return current.press_active or current.dragging.has_value()
+                or current.scrollbar_drag.has_value() or current.panning.has_value()
+                or current.selecting.has_value();
+        }
+
+
+        static void cancel_preedit(session &current)
+        {
+            if (!current.preedit_id and current.preedit_text.empty()) return;
+
+            current.preedit_id.reset();
+            current.preedit_text.clear();
+            current.preedit_caret = 0;
+            current.dirty         = true;
         }
 
 
@@ -3687,8 +3737,26 @@ namespace sleet
 
         void handle_pointer_move(session &current, render_context &context, const SDL_Event &native)
         {
-            const auto *hit   = hit_at(current, native.motion.x, native.motion.y);
-            const auto  point = to_logical(native.motion.x, native.motion.y);
+            const auto point = to_logical(native.motion.x, native.motion.y);
+
+            if (m_inspector_enabled and !pointer_busy(current)
+                and context.inspector_pointer_move(point.x, point.y))
+            {
+                hide_tooltip(current);
+                current.tooltip_hover.reset();
+                current.pointer_target.reset();
+
+                if (current.hovered)
+                {
+                    current.hovered.reset();
+                    current.dirty = true;
+                }
+
+                use_default_cursor();
+                return;
+            }
+
+            const auto *hit = hit_at(current, native.motion.x, native.motion.y);
 
             if (current.scrollbar_drag) update_scrollbar_drag(current, point);
             if (current.panning) update_pan(current, point);
@@ -3720,15 +3788,57 @@ namespace sleet
         void
         handle_pointer_button(session &current, render_context &context, const SDL_Event &native)
         {
-            const bool  is_down = native.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-            const auto *hit     = hit_at(current, native.button.x, native.button.y);
-            const auto  point   = to_logical(native.button.x, native.button.y);
+            const bool is_down = native.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            const auto point   = to_logical(native.button.x, native.button.y);
 
             if (is_down)
             {
                 hide_tooltip(current);
                 current.tooltip_hover.reset();
+
+                if (native.button.button == SDL_BUTTON_LEFT and m_inspector_enabled
+                    and !pointer_busy(current))
+                {
+                    if (context.inspector_pointer_down(point.x, point.y,
+                                                       static_cast<int>(native.button.clicks)))
+                    {
+                        close_all_combos(current);
+                        cancel_preedit(current);
+                        current.pointer_target.reset();
+
+                        if (current.hovered)
+                        {
+                            current.hovered.reset();
+                            current.dirty = true;
+                        }
+
+                        use_default_cursor();
+                        current.dirty = true;
+                        return;
+                    }
+
+                    // Clicking the page hands keyboard navigation back to it.
+                    context.inspector_release_focus();
+                }
+                else if (m_inspector_enabled and native.button.button != SDL_BUTTON_LEFT
+                         and context.inspector_contains(point.x, point.y))
+                {
+                    use_default_cursor();
+                    return;
+                }
             }
+            else if (m_inspector_enabled and native.button.button != SDL_BUTTON_LEFT
+                     and context.inspector_contains(point.x, point.y))
+            {
+                return;
+            }
+            else if (context.inspector_pointer_up(point.x, point.y))
+            {
+                current.dirty = true;
+                return;
+            }
+
+            const auto *hit = hit_at(current, native.button.x, native.button.y);
 
             // The middle button pans the nearest scrollable view. Starting
             // from the visible offset avoids a jump when an eased wheel scroll
@@ -4156,14 +4266,21 @@ namespace sleet
         }
 
 
-        void handle_wheel(session &current, const SDL_Event &native)
+        void handle_wheel(session &current, render_context &context, const SDL_Event &native)
         {
             hide_tooltip(current);
             current.tooltip_hover.reset();
 
+            const auto point = to_logical(native.wheel.mouse_x, native.wheel.mouse_y);
+
+            if (m_inspector_enabled and context.inspector_wheel(point.x, point.y, native.wheel.y))
+            {
+                current.dirty = true;
+                return;
+            }
+
             const auto *hit   = hit_at(current, native.wheel.mouse_x, native.wheel.mouse_y);
             auto        value = make_event(event::kind::scroll, hit);
-            const auto  point = to_logical(native.wheel.mouse_x, native.wheel.mouse_y);
 
             // Shift+wheel is the conventional horizontal scroll gesture on
             // mice without a horizontal wheel. Platforms that already report
@@ -4416,6 +4533,12 @@ namespace sleet
                     return;
                 }
 
+                if (context.inspector_key(native.key.key))
+                {
+                    current.dirty = true;
+                    return;
+                }
+
                 hide_tooltip(current);
                 current.tooltip_hover.reset();
 
@@ -4443,6 +4566,7 @@ namespace sleet
                 if (handle_shortcut_key(current, native)) return;
                 if (handle_focus_group_key(current, native)) return;
             }
+            else if (context.inspector_has_keyboard_focus()) { return; }
 
             auto value      = make_event(native.type == SDL_EVENT_KEY_DOWN ? event::kind::key_down
                                                                            : event::kind::key_up,
@@ -4666,12 +4790,16 @@ namespace sleet
             case SDL_EVENT_WINDOW_MOUSE_LEAVE:
                 clear_pointer_state(current);
                 update_cursor(current, nullptr, {});
+                (void)context.inspector_pointer_move(-1.F, -1.F);
                 break;
 
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 {
                     clear_pointer_state(current);
                     close_all_combos(current);
+                    context.inspector_release_focus();
+                    (void)context.inspector_pointer_up(-1.F, -1.F);
+                    (void)context.inspector_pointer_move(-1.F, -1.F);
                     m_touch_active = false;
                     m_touch_finger = 0;
 
@@ -4718,14 +4846,18 @@ namespace sleet
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP: handle_pointer_button(current, context, native); break;
 
-            case SDL_EVENT_MOUSE_WHEEL: handle_wheel(current, native); break;
+            case SDL_EVENT_MOUSE_WHEEL: handle_wheel(current, context, native); break;
 
             case SDL_EVENT_KEY_DOWN:
             case SDL_EVENT_KEY_UP:   handle_key(current, context, native); break;
 
-            case SDL_EVENT_TEXT_INPUT: handle_text_input(current, native); break;
+            case SDL_EVENT_TEXT_INPUT:
+                if (!context.inspector_has_keyboard_focus()) handle_text_input(current, native);
+                break;
 
-            case SDL_EVENT_TEXT_EDITING: handle_text_editing(current, native); break;
+            case SDL_EVENT_TEXT_EDITING:
+                if (!context.inspector_has_keyboard_focus()) handle_text_editing(current, native);
+                break;
 
             case SDL_EVENT_SYSTEM_THEME_CHANGED:
                 handle_system_theme(current);

@@ -3146,6 +3146,119 @@ const boost::ut::suite modal_hit_tests = []
 };
 
 
+const boost::ut::suite inspector_input_tests = []
+{
+    using namespace boost::ut;
+
+    "the inspector panel captures input until focus returns to the page"_test = []
+    {
+        using namespace sleet::widget;
+
+        auto theme = theme::default_dark();
+        if (!has_body_font(theme)) return;
+
+        struct state
+        {
+            std::string name;
+            int         activations = 0;
+        };
+
+        struct message
+        {
+            std::string action;
+            std::string text;
+        };
+
+        using app = sleet::application<state, message>;
+
+        auto observed = state {};
+        auto frame    = 0;
+
+        auto instance = app { "sleet-inspector-input-test", 900, 600, std::move(theme) };
+        instance
+            .on_boot([]() -> kei::result<std::pair<state, message>>
+                     { return std::pair { state {}, message {} }; })
+            .on_update(
+                [](state &current, const message &value) -> kei::result<>
+                {
+                    if (value.action == "name")
+                        current.name = value.text;
+                    else if (value.action == "under")
+                        current.activations++;
+                    return {};
+                })
+            .on_view(
+                [&observed](const state &current)
+                {
+                    observed = current;
+                    return column()[text_input(current.name, "name", "Name") | id("name")
+                                        | width(sizing::fill()) | height(40.F),
+                                    button("Under", "under") | id("under") | width(sizing::fill())
+                                        | height(60.F)]
+                         | gap(8.F) | size(sizing::fill());
+                })
+            .on_event(
+                [](const sleet::event &input) -> std::optional<message>
+                {
+                    if (input.type == sleet::event::kind::text_edit and input.action == "name")
+                        return message { "name", input.text };
+                    if (input.type == sleet::event::kind::activate and input.action == "under")
+                        return message { "under", {} };
+                    if (input.type == sleet::event::kind::mouse_up and input.action == "under")
+                        return message { "under", {} };
+                    return std::nullopt;
+                })
+            .on_subscription(
+                [&]() -> std::optional<message>
+                {
+                    switch (++frame)
+                    {
+                    case 1: break;
+                    case 2:
+                        push_mouse(true, 100.F, 20.F);
+                        push_mouse(false, 100.F, 20.F);
+                        break;
+                    case 3: push_text("a"); break;
+                    case 4:
+                        // This point is inside both the panel tree and the
+                        // button underneath it.
+                        push_mouse(true, 700.F, 70.F);
+                        push_mouse(false, 700.F, 70.F);
+                        break;
+                    case 5:
+                        expect(instance.inspector_selected().has_value());
+                        push_text("b");
+                        push_key(SDLK_DOWN);
+                        break;
+                    case 6:
+                        expect(instance.inspector_selected() == widget_id { "name" });
+                        push_key(SDLK_ESCAPE);
+                        push_key(SDLK_F12);
+                        push_mouse(true, 700.F, 70.F);
+                        push_mouse(false, 700.F, 70.F);
+                        break;
+                    case 7:
+                        expect(!instance.inspector_enabled());
+                        push_mouse(true, 100.F, 20.F);
+                        push_mouse(false, 100.F, 20.F);
+                        push_text("c");
+                        break;
+                    case 8:  push_quit(); break;
+                    default: break;
+                    }
+                    return std::nullopt;
+                });
+
+        instance.set_inspector_enabled();
+        expect(instance.inspector_enabled());
+
+        expect(eq(instance.run(), 0));
+        expect(eq(observed.name, std::string { "ac" }));
+        expect(eq(observed.activations, 1));
+    };
+};
+
+
 const boost::ut::suite interaction_target_tests = []
 {
     using namespace boost::ut;

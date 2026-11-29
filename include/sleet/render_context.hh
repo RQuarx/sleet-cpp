@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -139,6 +140,53 @@ namespace sleet
         /// Enables or disables the widget inspector overlay.
         /// \param state The overlay state, including the hovered widget.
         void set_inspector(inspector_state state) noexcept;
+
+        /// Returns the node pinned in the inspector tree, if any.
+        [[nodiscard]]
+        auto inspector_selected() const noexcept -> std::optional<widget::widget_id>;
+
+        /// Returns whether the inspector currently owns keyboard navigation.
+        [[nodiscard]]
+        auto inspector_has_keyboard_focus() const noexcept -> bool;
+
+        /// Returns the inspector panel rectangle from the last frame.
+        [[nodiscard]]
+        auto inspector_panel_rect() const noexcept -> std::optional<math::rect>;
+
+        /// Returns the scrollable tree rectangle from the last frame.
+        [[nodiscard]]
+        auto inspector_tree_rect() const noexcept -> std::optional<math::rect>;
+
+        /// Returns whether a point is inside the inspector panel.
+        [[nodiscard]]
+        auto inspector_contains(float x, float y) const noexcept -> bool;
+
+        /// Updates the tree row under the pointer.
+        /// \return Whether the inspector consumed the pointer.
+        auto inspector_pointer_move(float x, float y) -> bool;
+
+        /// Selects or toggles a tree row.
+        /// \param clicks The platform click count, used for double-click toggling.
+        /// \return Whether the inspector consumed the press.
+        auto inspector_pointer_down(float x, float y, int clicks = 1) -> bool;
+
+        /// Releases the inspector's pointer capture.
+        /// \return Whether the inspector had captured the press.
+        auto inspector_pointer_up(float x, float y) -> bool;
+
+        /// Scrolls the tree when the pointer is over the panel.
+        /// \return Whether the inspector consumed the wheel event.
+        auto inspector_wheel(float x, float y, float delta) -> bool;
+
+        /// Handles inspector keyboard navigation.
+        /// \return Whether the inspector consumed the key.
+        auto inspector_key(std::uint32_t key) -> bool;
+
+        /// Gives keyboard navigation back to the application.
+        void inspector_release_focus() noexcept;
+
+        /// Clears the pinned tree selection.
+        void inspector_clear_selection() noexcept;
 
         /// Sets the widget that owns keyboard focus. Focused widgets draw a
         /// focus-colored border.

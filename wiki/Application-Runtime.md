@@ -133,19 +133,33 @@ synthesized mouse events for touch are ignored to avoid firing twice.
 
 ### Inspector
 
-Debug builds start with a passive inspector overlay. Every visible widget gets
-a depth-colored outline, the widget under the pointer is highlighted with its
-id, and a details panel lists its kind, control, id, rectangle, depth, parent,
-flags, action, text, and source location. The overlay never captures pointer
-input, so the application keeps receiving events normally.
+Debug builds start with an interactive inspector sidebar. Every visible widget
+gets a depth-colored outline. The panel on the right lists the widget hierarchy
+and details for the selected node: kind, control, id, rectangle, depth, parent,
+flags, action, text, and source location. Details follow the pinned node first,
+then the node hovered in the page, then the row hovered in the tree.
+
+Click a row to pin it; the selected node gets an amber outline and fill, and the
+row stays highlighted. Click a disclosure triangle, or double-click a row, to
+expand or collapse its children. The wheel scrolls a long tree. Up and Down move
+through the visible rows, Home and End jump to the ends, and Page Up and Page
+Down move by a screen. Left collapses the selected node or jumps to its parent,
+Right expands it or enters its first child, and Enter or Space toggles it.
+
+Clicking the panel gives it keyboard focus. While it has focus the panel
+consumes key downs and text input, and Esc releases focus. Clicking the page
+returns focus to the application. A pointer press that begins on the panel keeps
+ownership until release, even outside the panel, and gestures already in
+progress on the page are never stolen. Below 300x180 the panel is hidden.
 
 Press `F12` or `Ctrl/Cmd+Shift+I` to toggle it. `set_inspector_enabled(bool)` and
 `inspector_enabled()` control it programmatically, and `toggle_inspector()`
-flips the current state. `SLEET_ENABLE_INSPECTOR` sets the initial state: it
-defaults to 1 in debug builds and 0 when `NDEBUG` is defined, so release builds
-start hidden. Set the `SLEET_INSPECTOR` environment variable to `0` to start
-hidden even in a debug build, or define `SLEET_ENABLE_INSPECTOR` before
-including `<sleet/application.hh>` to choose a different default.
+flips the current state. `inspector_selected()` returns the pinned node.
+`SLEET_ENABLE_INSPECTOR` sets the initial state: it defaults to 1 in debug
+builds and 0 when `NDEBUG` is defined, so release builds start hidden. Set the
+`SLEET_INSPECTOR` environment variable to `0` to start hidden even in a debug
+build, or define `SLEET_ENABLE_INSPECTOR` before including
+`<sleet/application.hh>` to choose a different default.
 
 ### Shortcuts
 
