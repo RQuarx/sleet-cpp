@@ -576,7 +576,7 @@ namespace sleet::widget
     inline auto on_toggle(std::string action)
     {
         return _impl::make_modifier([action = std::move(action)](node_data &data)
-                                    { data.tree_toggle_action = std::move(action); });
+                                    { data.tree_toggle_action = action; });
     }
 
     [[nodiscard]]
