@@ -95,6 +95,31 @@ namespace
     }
 
 
+    [[nodiscard]]
+    auto control_tag_name(sleet::widget::control_kind kind) noexcept -> std::string_view
+    {
+        using sleet::widget::control_kind;
+
+        switch (kind)
+        {
+        case control_kind::none:               return "none";
+        case control_kind::text_input:         return "input";
+        case control_kind::combo_box:          return "select";
+        case control_kind::combo_popup:        return "popup";
+        case control_kind::combo_option:       return "option";
+        case control_kind::slider:             return "slider";
+        case control_kind::checkbox_indicator: return "checkbox";
+        case control_kind::radio_indicator:    return "radio";
+        case control_kind::list_view:          return "list";
+        case control_kind::list_item:          return "item";
+        case control_kind::tree_view:          return "tree";
+        case control_kind::tree_item:          return "tree-item";
+        }
+
+        return "none";
+    }
+
+
     /// Shortens a UTF-8 string without splitting a code point.
     [[nodiscard]]
     auto ellipsize(std::string_view text, std::size_t max_bytes) -> std::string
@@ -131,31 +156,32 @@ namespace
     { return id.find("::") != std::string_view::npos and id.find('@') != std::string_view::npos; }
 
 
-    [[nodiscard]]
-    auto node_flags(const node_data &node) -> std::string
+    /// A token in a browser-style tree row. The style selects a syntax color.
+    enum class node_token_style : std::uint8_t
     {
-        auto flags    = std::string {};
-        auto add_flag = [&flags](std::string_view name)
-        {
-            if (!flags.empty()) flags += ',';
-            flags += name;
-        };
+        punctuation,
+        tag,
+        control,
+        id,
+        attribute,
+        string,
+    };
 
-        if (!node.visible) add_flag("hidden");
-        if (node.disabled) add_flag("disabled");
-        if (node.focusable) add_flag("focus");
-        if (node.floating) add_flag("float");
-        if (node.scrollable) add_flag("scroll");
-        if (node.modal) add_flag("modal");
-        if (node.multiline) add_flag("multiline");
-        if (node.selected) add_flag("selected");
-        if (node.checked) add_flag("checked");
-        if (node.multi_select) add_flag("multi");
-        if (node.backdrop) add_flag("backdrop");
 
-        if (flags.empty()) return flags;
-        return std::format("[{}]", flags);
-    }
+    struct node_row_token
+    {
+        std::string      text;
+        node_token_style style = node_token_style::punctuation;
+    };
+
+
+    /// A browser-devtools-style row: a syntax-highlighted tag plus a compact
+    /// size suffix. Full metadata stays in the details panel.
+    struct node_row_text
+    {
+        std::vector<node_row_token> primary;
+        std::string                 meta;
+    };
 
 
     /// A compact tree label: kind, control, and either an explicit id, the
@@ -184,58 +210,68 @@ namespace
     }
 
 
-    /// A richer one-line tree label. The primary part identifies the node and
-    /// the meta parts add its resolved rectangle, flags, text, action, and
-    /// source location.
-    struct node_row_text
-    {
-        std::string              primary;
-        std::vector<std::string> meta;
-    };
-
-
     [[nodiscard]]
     auto node_row_label(const node_data &node, const rect *bounds) -> node_row_text
     {
-        auto primary = std::string { sleet::widget::node_kind_to_string(node.kind) };
-        if (node.control != sleet::widget::control_kind::none)
-            primary += std::format(":{}", control_kind_name(node.control));
+        using sleet::widget::control_kind;
 
-        const auto id                = node.id.view();
-        const auto generated         = node_id_is_generated(id);
-        auto       text_in_primary   = false;
-        auto       action_in_primary = false;
+        auto       tokens = std::vector<node_row_token> {};
+        const auto add    = [&tokens](std::string text, node_token_style style)
+        { tokens.push_back({ std::move(text), style }); };
 
-        if (!generated)
-            primary += std::format("  #{}", id);
-        else if (!node.text.empty())
+        add("<", node_token_style::punctuation);
+
+        // The semantic control is a better element name than the primitive
+        // box/row/column/text kind.
+        if (node.control != control_kind::none)
+            add(std::string { control_tag_name(node.control) }, node_token_style::control);
+        else
+            add(std::string { sleet::widget::node_kind_to_string(node.kind) },
+                node_token_style::tag);
+
+        const auto id = node.id.view();
+        if (!node_id_is_generated(id)) add(std::format(" #{}", id), node_token_style::id);
+
+        if (!node.text.empty())
         {
-            primary += std::format("  \"{}\"",
-                                   sleet::widget::sanitize_single_line(ellipsize(node.text, 32)));
-            text_in_primary = true;
+            const auto value_control = node.control == control_kind::text_input
+                                    or node.control == control_kind::combo_box;
+            add(value_control ? " value=" : " text=", node_token_style::attribute);
+            add(std::format("\"{}\"",
+                            sleet::widget::sanitize_single_line(ellipsize(node.text, 32))),
+                node_token_style::string);
         }
-        else if (!node.action.empty())
+        else if (!node.placeholder.empty())
         {
-            primary          += std::format("  -> {}", ellipsize(node.action, 32));
-            action_in_primary = true;
+            add(" placeholder=", node_token_style::attribute);
+            add(std::format("\"{}\"",
+                            sleet::widget::sanitize_single_line(ellipsize(node.placeholder, 24))),
+                node_token_style::string);
         }
 
-        auto meta = std::vector<std::string> {};
-        if (bounds != nullptr)
-            meta.push_back(std::format("{:.0f}x{:.0f}@{:.0f},{:.0f}", bounds->size.x,
-                                       bounds->size.y, bounds->position.x, bounds->position.y));
+        if (!node.action.empty())
+        {
+            add(" action=", node_token_style::attribute);
+            add(std::format("\"{}\"", ellipsize(node.action, 24)), node_token_style::string);
+        }
 
-        // The primary part already carries the text or action for generated
-        // ids, so only add the missing one.
-        if (!node.text.empty() and !text_in_primary)
-            meta.push_back(std::format(
-                "\"{}\"", sleet::widget::sanitize_single_line(ellipsize(node.text, 32))));
-        if (!node.action.empty() and !action_in_primary)
-            meta.push_back(std::format("-> {}", ellipsize(node.action, 32)));
-        if (auto flags = node_flags(node); !flags.empty()) meta.push_back(std::move(flags));
-        if (const auto source = node_source(node)) meta.push_back(*source);
+        // Only state that changes how the widget behaves or looks belongs in
+        // the row. Structural flags stay in the details panel.
+        if (!node.visible) add(" hidden", node_token_style::attribute);
+        if (node.disabled) add(" disabled", node_token_style::attribute);
+        if (node.floating) add(" floating", node_token_style::attribute);
+        if (node.modal) add(" modal", node_token_style::attribute);
+        if (node.multiline) add(" multiline", node_token_style::attribute);
+        if (node.selected) add(" selected", node_token_style::attribute);
+        if (node.checked) add(" checked", node_token_style::attribute);
+        if (node.multi_select) add(" multi", node_token_style::attribute);
 
-        return { std::move(primary), std::move(meta) };
+        add(">", node_token_style::punctuation);
+
+        auto meta = std::string {};
+        if (bounds != nullptr) meta = std::format("{:.0f}x{:.0f}", bounds->size.x, bounds->size.y);
+
+        return { std::move(tokens), std::move(meta) };
     }
 
 
@@ -3007,14 +3043,28 @@ struct sleet::render_context::impl
         if (auto font = get_font(caption))
             line_h = std::max(12.F, static_cast<float>(TTF_GetFontHeight(*font)) / scale);
 
+        auto row_font   = font_spec { .role = font_role::code, .size = 12.F };
+        auto row_line_h = 14.F;
+        if (auto font = get_font(row_font))
+            row_line_h = std::max(12.F, static_cast<float>(TTF_GetFontHeight(*font)) / scale);
+
         const auto foreground   = color { 232, 235, 240, 255 };
         const auto muted        = color { 150, 158, 170, 255 };
         const auto panel_bg     = color { 16, 18, 22, 236 };
         const auto panel_border = color { 70, 78, 90, 220 };
         const auto tree_bg      = color { 11, 13, 17, 255 };
-        const auto row_hover_bg = color { 38, 44, 54, 255 };
-        const auto row_pin_bg   = color { 45, 62, 84, 255 };
+        const auto row_hover_bg = color { 38, 43, 51, 255 };
+        const auto row_pin_bg   = color { 38, 80, 122, 255 };
         const auto divider      = color { 60, 66, 76, 220 };
+        const auto guide_color  = color { 48, 55, 66, 220 };
+
+        const auto syntax_punctuation = color { 128, 138, 152, 255 };
+        const auto syntax_tag         = color { 95, 180, 232, 255 };
+        const auto syntax_control     = color { 78, 201, 176, 255 };
+        const auto syntax_id          = color { 229, 192, 123, 255 };
+        const auto syntax_attribute   = color { 198, 146, 234, 255 };
+        const auto syntax_string      = color { 163, 209, 138, 255 };
+        const auto syntax_meta        = color { 126, 134, 146, 255 };
 
         const auto draw_text_at = [&](float tx, float ty, std::string_view text,
                                       const font_spec &spec, color fg) -> kei::result<>
@@ -3046,6 +3096,28 @@ struct sleet::render_context::impl
             int height = 0;
             if (!TTF_GetStringSize(*font, text.data(), text.size(), &width, &height)) return 0.F;
             return static_cast<float>(width) / scale;
+        };
+
+        const auto draw_triangle
+            = [&](float cx, float cy, bool expanded, color fill) -> kei::result<>
+        {
+            const auto point = [&](float x, float y) -> SDL_FPoint
+            {
+                const auto physical = to_physical(vec2 { x, y });
+                return { physical.x, physical.y };
+            };
+
+            auto vertices = std::vector<SDL_Vertex> {};
+            vertices.reserve(3);
+
+            if (expanded)
+                emit_triangle(vertices, point(cx - 3.F, cy - 2.5F), point(cx + 3.F, cy - 2.5F),
+                              point(cx, cy + 2.5F), fill, fill, fill);
+            else
+                emit_triangle(vertices, point(cx - 2.5F, cy - 3.F), point(cx + 2.5F, cy),
+                              point(cx - 2.5F, cy + 3.F), fill, fill, fill);
+
+            return render_geometry(renderer, vertices);
         };
 
         const auto *selected = inspector_selected ? root.find(*inspector_selected) : nullptr;
@@ -3188,7 +3260,7 @@ struct sleet::render_context::impl
         const auto panel_height = std::max(120.F, viewport.y - 24.F);
         const auto panel        = rect { panel_x, panel_y, panel_width, panel_height };
 
-        const auto row_h       = std::max(18.F, line_h + 6.F);
+        const auto row_h       = std::max(20.F, row_line_h + 6.F);
         const auto line_gap    = 2.F;
         const auto header_h    = line_h + 12.F;
         const auto indent      = inspector_row_indent;
@@ -3200,11 +3272,25 @@ struct sleet::render_context::impl
         build_inspector_hierarchy(root, 0);
         refresh_inspector_visible();
 
-        auto       lines = std::vector<std::string> {};
+        struct detail_line
+        {
+            std::string label;
+            std::string value;
+        };
+
+        auto       lines             = std::vector<detail_line> {};
+        const auto detail_char_width = std::max(1.F, text_width("M", row_font));
         const auto max_detail_bytes
-            = static_cast<std::size_t>(std::max(12.F, (panel_width - 32.F) / 6.4F));
-        const auto add_line = [&lines, max_detail_bytes](std::string line)
-        { lines.push_back(ellipsize(line, max_detail_bytes)); };
+            = static_cast<std::size_t>(std::max(12.F, (panel_width - 32.F) / detail_char_width));
+        const auto add_note = [&lines, max_detail_bytes](std::string text)
+        { lines.push_back({ {}, ellipsize(text, max_detail_bytes) }); };
+        const auto add_field = [&lines, max_detail_bytes](std::string_view name, std::string value)
+        {
+            auto       label = std::format("{:<7} ", name);
+            const auto budget
+                = max_detail_bytes > label.size() ? max_detail_bytes - label.size() : 0;
+            lines.push_back({ std::move(label), ellipsize(value, budget) });
+        };
 
         const auto  detail_id   = inspector_selected ? inspector_selected
                                 : inspector_hovered  ? inspector_hovered
@@ -3213,25 +3299,27 @@ struct sleet::render_context::impl
 
         if (detail_node != nullptr)
         {
-            add_line(std::format("{}   {}", widget::node_kind_to_string(detail_node->kind),
-                                 control_kind_name(detail_node->control)));
+            add_field("kind",
+                      std::format("{}   control {}", widget::node_kind_to_string(detail_node->kind),
+                                  control_kind_name(detail_node->control)));
 
             auto depth = 0;
             for (auto *parent = detail_node->parent; parent != nullptr; parent = parent->parent)
                 depth++;
 
-            add_line(std::format("id      {}", detail_node->id.view()));
+            add_field("id", std::string { detail_node->id.view() });
 
             if (const auto *bounds = layout.find(detail_node->id))
-                add_line(std::format("rect    {:.0f}, {:.0f}   {:.0f} x {:.0f}", bounds->position.x,
-                                     bounds->position.y, bounds->size.x, bounds->size.y));
+                add_field("rect",
+                          std::format("{:.0f}, {:.0f}   {:.0f} x {:.0f}", bounds->position.x,
+                                      bounds->position.y, bounds->size.x, bounds->size.y));
             else
-                add_line("rect    hidden");
+                add_field("rect", "hidden");
 
-            add_line(std::format("depth   {}   parent {}", depth,
-                                 detail_node->parent != nullptr
-                                     ? node_short_label(*detail_node->parent)
-                                     : std::string { "-" }));
+            add_field("depth", std::format("{}   parent {}", depth,
+                                           detail_node->parent != nullptr
+                                               ? node_short_label(*detail_node->parent)
+                                               : std::string { "-" }));
 
             auto       flags    = std::string {};
             const auto add_flag = [&flags](std::string_view name)
@@ -3249,33 +3337,33 @@ struct sleet::render_context::impl
             if (detail_node->selected) add_flag("selected");
             if (detail_node->checked) add_flag("checked");
             if (!detail_node->visible) add_flag("hidden");
-            add_line(std::format("flags   {}", flags.empty() ? "none" : flags));
+            add_field("flags", flags.empty() ? "none" : flags);
 
-            if (!detail_node->action.empty())
-                add_line(std::format("action  {}", detail_node->action));
+            if (!detail_node->action.empty()) add_field("action", detail_node->action);
             if (!detail_node->text.empty())
             {
                 const auto snippet = ellipsize(detail_node->text, max_detail_bytes);
-                add_line(std::format("text    {}", sleet::widget::sanitize_single_line(snippet)));
+                add_field("text", sleet::widget::sanitize_single_line(snippet));
             }
             if (detail_node->origin.file_name() != nullptr)
-                add_line(std::format("source  {}:{}", file_stem(detail_node->origin.file_name()),
-                                     detail_node->origin.line()));
+                add_field("source", std::format("{}:{}", file_stem(detail_node->origin.file_name()),
+                                                detail_node->origin.line()));
         }
         else
         {
-            add_line(std::format("{}   {}", widget::node_kind_to_string(root.kind),
-                                 control_kind_name(root.control)));
-            add_line(std::format("id      {}", root.id.view()));
-            add_line(std::format("rect    {:.0f}, {:.0f}   {:.0f} x {:.0f}", layout.root.position.x,
-                                 layout.root.position.y, layout.root.size.x, layout.root.size.y));
-            add_line(std::format("nodes   {}", inspector_hierarchy.size()));
-            add_line("Click a node to inspect it.");
+            add_field("kind", std::format("{}   control {}", widget::node_kind_to_string(root.kind),
+                                          control_kind_name(root.control)));
+            add_field("id", std::string { root.id.view() });
+            add_field("rect",
+                      std::format("{:.0f}, {:.0f}   {:.0f} x {:.0f}", layout.root.position.x,
+                                  layout.root.position.y, layout.root.size.x, layout.root.size.y));
+            add_field("nodes", std::format("{}", inspector_hierarchy.size()));
+            add_note("Click a node to inspect it.");
         }
 
         const auto details_title_h   = line_h + 6.F;
         const auto details_content_h = details_title_h + 4.F
-                                     + (static_cast<float>(lines.size()) * (line_h + line_gap))
+                                     + (static_cast<float>(lines.size()) * (row_line_h + line_gap))
                                      + 4.F + line_h;
         const auto max_details_h     = std::max(80.F, panel_height * 0.55F);
         const auto min_details_h     = std::min(92.F, max_details_h);
@@ -3311,7 +3399,7 @@ struct sleet::render_context::impl
 
         const auto available_lines_h = details_h - padding - details_title_h - 8.F - line_h;
         const auto max_lines
-            = static_cast<std::size_t>(std::max(0.F, available_lines_h / (line_h + line_gap)));
+            = static_cast<std::size_t>(std::max(0.F, available_lines_h / (row_line_h + line_gap)));
         if (lines.size() > max_lines) lines.resize(max_lines);
 
         if (auto res = fill_rounded(renderer, to_physical(panel), 8.F * scale, panel_bg); !res)
@@ -3385,97 +3473,153 @@ struct sleet::render_context::impl
                     if (auto res = fill_raw(
                             renderer,
                             to_physical(rect { row.position.x, row.position.y, 2.F, row.size.y }),
-                            selected_color);
+                            hover_color);
                         !res)
                         return res;
+
+                // Faint guides keep deep hierarchies readable without relying
+                // on indentation alone.
+                for (int d = 0; d < entry.depth; d++)
+                {
+                    const auto gx = row.position.x + 6.F + (static_cast<float>(d) * indent) + 4.F;
+                    const auto guide = is_selected ? color { 78, 116, 154, 220 } : guide_color;
+
+                    if (auto res = draw_line_aa(renderer, to_physical(vec2 { gx, row.position.y }),
+                                                to_physical(vec2 { gx, row.bottom() + 1.F }),
+                                                line_width, guide);
+                        !res)
+                        return res;
+                }
 
                 const auto disclosure_x = row.position.x + 6.F + (entry.depth * indent);
                 if (entry.has_children)
                 {
                     const auto cx      = disclosure_x + 4.F;
                     const auto cy      = row.position.y + (row_h / 2.F);
-                    const auto chevron = color { 170, 180, 195, 255 };
+                    const auto chevron = is_selected         ? color { 255, 255, 255, 255 }
+                                       : entry.node->visible ? color { 170, 180, 195, 255 }
+                                                             : color { 104, 111, 121, 255 };
 
-                    if (inspector_collapsed.contains(entry.id))
-                    {
-                        if (auto res
-                            = draw_line_aa(renderer, to_physical(vec2 { cx - 2.F, cy - 3.F }),
-                                           to_physical(vec2 { cx + 2.F, cy }), line_width, chevron);
-                            !res)
-                            return res;
-                        if (auto res = draw_line_aa(renderer, to_physical(vec2 { cx + 2.F, cy }),
-                                                    to_physical(vec2 { cx - 2.F, cy + 3.F }),
-                                                    line_width, chevron);
-                            !res)
-                            return res;
-                    }
-                    else
-                    {
-                        if (auto res
-                            = draw_line_aa(renderer, to_physical(vec2 { cx - 3.F, cy - 2.F }),
-                                           to_physical(vec2 { cx, cy + 2.F }), line_width, chevron);
-                            !res)
-                            return res;
-                        if (auto res = draw_line_aa(renderer, to_physical(vec2 { cx, cy + 2.F }),
-                                                    to_physical(vec2 { cx + 3.F, cy - 2.F }),
-                                                    line_width, chevron);
-                            !res)
-                            return res;
-                    }
+                    if (auto res
+                        = draw_triangle(cx, cy, !inspector_collapsed.contains(entry.id), chevron);
+                        !res)
+                        return res;
                 }
+
+                const auto token_color = [&](node_token_style style) -> color
+                {
+                    if (!entry.node->visible and !is_selected) return muted;
+
+                    // Selected rows keep the syntax colors but brighten them so
+                    // the pinned node still reads as a browser element row.
+                    if (is_selected)
+                    {
+                        switch (style)
+                        {
+                        case node_token_style::punctuation: return color { 200, 212, 228, 255 };
+                        case node_token_style::tag:         return color { 135, 205, 255, 255 };
+                        case node_token_style::control:     return color { 120, 228, 205, 255 };
+                        case node_token_style::id:          return color { 255, 220, 150, 255 };
+                        case node_token_style::attribute:   return color { 225, 185, 255, 255 };
+                        case node_token_style::string:      return color { 190, 230, 170, 255 };
+                        }
+                    }
+
+                    switch (style)
+                    {
+                    case node_token_style::punctuation: return syntax_punctuation;
+                    case node_token_style::tag:         return syntax_tag;
+                    case node_token_style::control:     return syntax_control;
+                    case node_token_style::id:          return syntax_id;
+                    case node_token_style::attribute:   return syntax_attribute;
+                    case node_token_style::string:      return syntax_string;
+                    }
+
+                    return foreground;
+                };
 
                 const auto row_text = node_row_label(*entry.node, layout.find(entry.id));
 
-                const auto text_x               = disclosure_x + 12.F;
-                const auto text_width_available = row.right() - text_x - 6.F;
-                if (text_width_available <= 0.F) continue;
+                const auto text_x = disclosure_x + 12.F;
+                if (row.right() - text_x - 6.F <= 0.F) continue;
 
-                const auto max_label_bytes = static_cast<std::size_t>(
-                    std::max(8.F, text_width_available / (line_h * 0.55F)));
-                const auto primary = ellipsize(row_text.primary, max_label_bytes);
-                const auto text_y  = row.position.y + ((row_h - line_h) / 2.F);
+                const auto text_y        = row.position.y + ((row_h - row_line_h) / 2.F);
+                const auto closing_width = text_width(">", row_font);
+                auto       cursor        = text_x;
+                auto       truncated     = false;
 
-                auto fg = entry.node->visible ? foreground : muted;
-                if (is_selected) fg = color { 255, 255, 255, 255 };
-
-                if (auto res = draw_text_at(text_x, text_y, primary, caption, fg); !res) return res;
-
-                if (row_text.meta.empty() or primary.size() != row_text.primary.size()) continue;
-
-                auto meta_x = text_x + text_width(primary, caption) + 10.F;
-
-                auto meta_fg
-                    = is_selected ? color { 190, 200, 214, 255 } : color { 126, 134, 146, 255 };
-                if (!entry.node->visible and !is_selected) meta_fg = color { 104, 111, 121, 255 };
-
-                for (const auto &part : row_text.meta)
+                for (std::size_t token_index = 0; token_index < row_text.primary.size();
+                     token_index++)
                 {
-                    const auto available = row.right() - meta_x - 6.F;
-                    if (available <= 10.F) break;
+                    const auto &token = row_text.primary[token_index];
+                    const auto  last  = token_index + 1 == row_text.primary.size();
+                    const auto  available
+                        = row.right() - cursor - 6.F - (last ? 0.F : closing_width);
+                    if (available <= 0.F)
+                    {
+                        truncated = true;
+                        break;
+                    }
 
-                    const auto width = text_width(part, caption);
+                    const auto width = text_width(token.text, row_font);
                     if (width <= available)
                     {
-                        if (auto res = draw_text_at(meta_x, text_y, part, caption, meta_fg); !res)
+                        if (auto res = draw_text_at(cursor, text_y, token.text, row_font,
+                                                    token_color(token.style));
+                            !res)
                             return res;
-                        meta_x += width + 8.F;
+                        cursor += width;
                         continue;
                     }
 
-                    // A long final field can still show its beginning instead
-                    // of disappearing entirely.
-                    if (available >= 48.F)
+                    if (last)
                     {
-                        const auto max_bytes
-                            = static_cast<std::size_t>(std::max(8.F, available / (line_h * 0.55F)));
-                        if (auto res = draw_text_at(meta_x, text_y, ellipsize(part, max_bytes),
-                                                    caption, meta_fg);
-                            !res)
-                            return res;
+                        truncated = true;
+                        break;
                     }
 
+                    const auto max_bytes
+                        = static_cast<std::size_t>(std::max(8.F, available / (row_line_h * 0.55F)));
+                    const auto clipped = ellipsize(token.text, max_bytes);
+                    if (!clipped.empty())
+                    {
+                        if (auto res = draw_text_at(cursor, text_y, clipped, row_font,
+                                                    token_color(token.style));
+                            !res)
+                            return res;
+                        cursor += text_width(clipped, row_font);
+                    }
+
+                    truncated = true;
                     break;
                 }
+
+                // Keep the tag visually closed even when an attribute is cut.
+                if (truncated and !row_text.primary.empty() and row_text.primary.back().text == ">")
+                {
+                    const auto available = row.right() - cursor - 6.F;
+                    if (available >= closing_width)
+                        if (auto res = draw_text_at(cursor, text_y, ">", row_font,
+                                                    token_color(node_token_style::punctuation));
+                            !res)
+                            return res;
+                }
+
+                if (truncated or row_text.meta.empty()) continue;
+
+                const auto meta_x    = cursor + 10.F;
+                const auto available = row.right() - meta_x - 6.F;
+                if (available <= 10.F) continue;
+
+                const auto meta = row_text.meta;
+                if (text_width(meta, row_font) > available) continue;
+
+                auto meta_color = is_selected ? color { 205, 214, 226, 255 } : syntax_meta;
+                if (!entry.node->visible and !is_selected)
+                    meta_color = color { 104, 111, 121, 255 };
+
+                if (auto res = draw_text_at(meta_x, text_y, meta, row_font, meta_color); !res)
+                    return res;
             }
 
             if (auto res = apply_viewport_clip(); !res) return res;
@@ -3527,10 +3671,20 @@ struct sleet::render_context::impl
             auto cursor_y = details_top + details_title_h + 4.F;
             for (const auto &line : lines)
             {
-                if (auto res = draw_text_at(panel_x + padding, cursor_y, line, caption, foreground);
+                auto line_x = panel_x + padding;
+                if (!line.label.empty())
+                {
+                    if (auto res
+                        = draw_text_at(line_x, cursor_y, line.label, row_font, syntax_meta);
+                        !res)
+                        return res;
+                    line_x += text_width(line.label, row_font);
+                }
+
+                if (auto res = draw_text_at(line_x, cursor_y, line.value, row_font, foreground);
                     !res)
                     return res;
-                cursor_y += line_h + line_gap;
+                cursor_y += row_line_h + line_gap;
             }
 
             const auto hint

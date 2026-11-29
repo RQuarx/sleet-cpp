@@ -984,9 +984,10 @@ const boost::ut::suite inspector_tree_tests = []
             expect(tree_rect->position.x >= panel->position.x);
             expect(tree_rect->right() <= panel->right());
 
-            const auto caption_line = context.line_height(font_spec { .role = font_role::caption });
-            expect(caption_line.has_value());
-            const auto row_h = std::max(18.F, caption_line.value_or(14.F) + 6.F);
+            const auto row_line
+                = context.line_height(font_spec { .role = font_role::code, .size = 12.F });
+            expect(row_line.has_value());
+            const auto row_h = std::max(20.F, row_line.value_or(14.F) + 6.F);
             expect(tree_rect->size.y >= row_h * 3.F) << "the tree is too short to browse";
 
             const auto row_y = [&](std::size_t index)

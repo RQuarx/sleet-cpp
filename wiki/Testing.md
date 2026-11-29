@@ -10,7 +10,7 @@ floating overlays, wrapping, theme fallback, easing and animated values, text
 editing, widget factories, scrollbar geometry, system queries, and an SDL
 software-renderer smoke test. Rendering tests check antialiased rounded corners,
 eased interaction blending, scrollbar painting, inspector outlines, sidebar
-trees, rich row labels, selection, keyboard navigation, and wheel scrolling,
+trees, browser-style rows, selection, keyboard navigation, and wheel scrolling,
 and that floating content paints above normal flow. Application tests drive
 focus traversal, text input, undo/redo, IME commit, disabled controls, combo
 boxes, sliders, wheel scrolling, file drops, system-theme and focus events,
