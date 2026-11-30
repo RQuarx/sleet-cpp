@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <format>
@@ -782,6 +783,11 @@ struct sleet::render_context::impl
     std::unordered_map<widget::widget_id, interaction_progress> progress;
     bool                                                        has_progress = false;
 
+    /// Resolved progress for the current render pass. Several paint helpers
+    /// ask for the same node, and each miss otherwise repeats the ancestor
+    /// walk. The map is cleared before every frame.
+    mutable std::unordered_map<widget::widget_id, interaction_progress> amounts_cache;
+
     std::unordered_map<widget::widget_id, widget::scroll_metrics> scrolls;
 
     std::string                tooltip_text;
@@ -1064,30 +1070,35 @@ struct sleet::render_context::impl
     [[nodiscard]]
     auto amounts_for(const node_data &node) const noexcept -> interaction_progress
     {
+        if (const auto cached = amounts_cache.find(node.id); cached != amounts_cache.end())
+            return cached->second;
+
+        interaction_progress result;
+
         if (!has_progress)
         {
-            interaction_progress result;
             if (is_hovered(node)) result.hover = 1.F;
             if (is_pressed(node)) result.press = 1.F;
             if (focused and *focused == node.id) result.focus = 1.F;
-            return result;
         }
-
-        // Hover and press propagate from an action widget to its descendants,
-        // so merge the node's own progress with its ancestors'. Focus stays
-        // local to the focused widget.
-        interaction_progress result;
-        if (const auto it = progress.find(node.id); it != progress.end()) result = it->second;
-
-        for (const auto *cursor = node.parent; cursor != nullptr; cursor = cursor->parent)
+        else
         {
-            const auto it = progress.find(cursor->id);
-            if (it == progress.end()) continue;
+            // Hover and press propagate from an action widget to its
+            // descendants, so merge the node's own progress with its
+            // ancestors'. Focus stays local to the focused widget.
+            if (const auto it = progress.find(node.id); it != progress.end()) result = it->second;
 
-            result.hover = std::max(result.hover, it->second.hover);
-            result.press = std::max(result.press, it->second.press);
+            for (const auto *cursor = node.parent; cursor != nullptr; cursor = cursor->parent)
+            {
+                const auto it = progress.find(cursor->id);
+                if (it == progress.end()) continue;
+
+                result.hover = std::max(result.hover, it->second.hover);
+                result.press = std::max(result.press, it->second.press);
+            }
         }
 
+        amounts_cache.emplace(node.id, result);
         return result;
     }
 
@@ -3040,140 +3051,115 @@ struct sleet::render_context::impl
     }
 
 
-    [[nodiscard]]
-    auto draw_inspector(const node_data &root, const widget::layout_result &layout) -> kei::result<>
+    /// Theme-derived painting values shared by the inspector helpers below.
+    struct inspector_style
     {
-        if (!inspector_enabled)
-        {
-            inspector_panel.reset();
-            inspector_tree.reset();
-            inspector_hierarchy.clear();
-            inspector_visible.clear();
-            inspector_row_height     = 0.F;
-            inspector_content_height = 0.F;
-            inspector_row_hovered.reset();
-            inspector_keyboard_focus   = false;
-            inspector_pointer_captured = false;
-            return {};
-        }
+        float scale      = 1.F;
+        float line_width = 1.F;
+        float row_line_h = 14.F;
 
-        // A view rebuild can remove the selected or hovered node. Drop stale
-        // ids so the panel never references a widget that no longer exists.
-        if (inspector_selected and root.find(*inspector_selected) == nullptr)
-            inspector_selected.reset();
-        if (inspector_row_hovered and root.find(*inspector_row_hovered) == nullptr)
-            inspector_row_hovered.reset();
-        std::erase_if(inspector_collapsed,
-                      [&root](const widget::widget_id &id) { return root.find(id) == nullptr; });
+        color hover      = {};
+        color selected   = {};
+        color foreground = {};
+        color muted      = {};
+        color row_hover_bg = {};
+        color row_pin_bg   = {};
+        color guide        = {};
 
-        const auto scale      = pixel_scale;
-        const auto line_width = std::max(1.F, scale);
-        const auto hover_color
-            = theme.focus.value_or(theme.accent.value_or(color { 90, 170, 255, 230 }));
-        const auto selected_color = color { 255, 205, 120, 245 };
+        color syntax_punctuation = {};
+        color syntax_tag         = {};
+        color syntax_control     = {};
+        color syntax_id          = {};
+        color syntax_attribute   = {};
+        color syntax_string      = {};
+        color syntax_meta        = {};
 
-        constexpr color palette[] {
-            { 82,  190, 255, 210 },
-            { 120, 220, 150, 200 },
-            { 245, 205, 110, 200 },
-            { 230, 140, 230, 200 },
-            { 245, 160, 120, 200 },
+        font_spec row_font = {};
+
+        std::array<color, 5> palette = {};
+    };
+
+
+    struct inspector_detail_line
+    {
+        std::string label;
+        std::string value;
+    };
+
+
+    [[nodiscard]]
+    auto draw_inspector_text(float tx, float ty, std::string_view text, const font_spec &spec,
+                             color fg) -> kei::result<>
+    {
+        auto font = get_font_covering(spec, text);
+        if (!font) return std::move(font.error()).unexpected();
+
+        auto entry = get_text_texture(text, *font, fg);
+        if (!entry) return std::move(entry.error()).unexpected();
+
+        const SDL_FRect destination {
+            std::round(tx * pixel_scale),
+            std::round(ty * pixel_scale),
+            (*entry)->size.x,
+            (*entry)->size.y,
         };
 
-        auto caption = font_spec { .role = font_role::caption };
-        auto line_h  = 14.F;
-        if (auto font = get_font(caption))
-            line_h = std::max(12.F, static_cast<float>(TTF_GetFontHeight(*font)) / scale);
+        if (!SDL_RenderTexture(renderer, (*entry)->texture, nullptr, &destination))
+            return sleet::sdl_error { "Failed to draw the inspector text." }.unexpected();
+        return {};
+    }
 
-        auto row_font   = font_spec { .role = font_role::code, .size = 12.F };
-        auto row_line_h = 14.F;
-        if (auto font = get_font(row_font))
-            row_line_h = std::max(12.F, static_cast<float>(TTF_GetFontHeight(*font)) / scale);
 
-        const auto foreground   = color { 232, 235, 240, 255 };
-        const auto muted        = color { 150, 158, 170, 255 };
-        const auto panel_bg     = color { 16, 18, 22, 236 };
-        const auto panel_border = color { 70, 78, 90, 220 };
-        const auto tree_bg      = color { 11, 13, 17, 255 };
-        const auto row_hover_bg = color { 38, 43, 51, 255 };
-        const auto row_pin_bg   = color { 38, 80, 122, 255 };
-        const auto divider      = color { 60, 66, 76, 220 };
-        const auto guide_color  = color { 48, 55, 66, 220 };
+    [[nodiscard]]
+    auto inspector_text_width(std::string_view text, const font_spec &spec) -> float
+    {
+        auto font = get_font_covering(spec, text);
+        if (!font) return 0.F;
 
-        const auto syntax_punctuation = color { 128, 138, 152, 255 };
-        const auto syntax_tag         = color { 95, 180, 232, 255 };
-        const auto syntax_control     = color { 78, 201, 176, 255 };
-        const auto syntax_id          = color { 229, 192, 123, 255 };
-        const auto syntax_attribute   = color { 198, 146, 234, 255 };
-        const auto syntax_string      = color { 163, 209, 138, 255 };
-        const auto syntax_meta        = color { 126, 134, 146, 255 };
+        int width  = 0;
+        int height = 0;
+        if (!TTF_GetStringSize(*font, text.data(), text.size(), &width, &height)) return 0.F;
+        return static_cast<float>(width) / pixel_scale;
+    }
 
-        const auto draw_text_at = [&](float tx, float ty, std::string_view text,
-                                      const font_spec &spec, color fg) -> kei::result<>
+
+    [[nodiscard]]
+    auto draw_inspector_triangle(float cx, float cy, bool expanded, color fill) -> kei::result<>
+    {
+        const auto point = [&](float x, float y) -> SDL_FPoint
         {
-            auto font = get_font_covering(spec, text);
-            if (!font) return std::move(font.error()).unexpected();
-
-            auto entry = get_text_texture(text, *font, fg);
-            if (!entry) return std::move(entry.error()).unexpected();
-
-            const SDL_FRect destination {
-                std::round(tx * scale),
-                std::round(ty * scale),
-                (*entry)->size.x,
-                (*entry)->size.y,
-            };
-
-            if (!SDL_RenderTexture(renderer, (*entry)->texture, nullptr, &destination))
-                return sleet::sdl_error { "Failed to draw the inspector text." }.unexpected();
-            return {};
+            const auto physical = to_physical(vec2 { x, y });
+            return { physical.x, physical.y };
         };
 
-        const auto text_width = [&](std::string_view text, const font_spec &spec) -> float
-        {
-            auto font = get_font_covering(spec, text);
-            if (!font) return 0.F;
+        auto vertices = std::vector<SDL_Vertex> {};
+        vertices.reserve(3);
 
-            int width  = 0;
-            int height = 0;
-            if (!TTF_GetStringSize(*font, text.data(), text.size(), &width, &height)) return 0.F;
-            return static_cast<float>(width) / scale;
-        };
+        if (expanded)
+            emit_triangle(vertices, point(cx - 3.F, cy - 2.5F), point(cx + 3.F, cy - 2.5F),
+                          point(cx, cy + 2.5F), fill, fill, fill);
+        else
+            emit_triangle(vertices, point(cx - 2.5F, cy - 3.F), point(cx + 2.5F, cy),
+                          point(cx - 2.5F, cy + 3.F), fill, fill, fill);
 
-        const auto draw_triangle
-            = [&](float cx, float cy, bool expanded, color fill) -> kei::result<>
-        {
-            const auto point = [&](float x, float y) -> SDL_FPoint
-            {
-                const auto physical = to_physical(vec2 { x, y });
-                return { physical.x, physical.y };
-            };
+        return render_geometry(renderer, vertices);
+    }
 
-            auto vertices = std::vector<SDL_Vertex> {};
-            vertices.reserve(3);
 
-            if (expanded)
-                emit_triangle(vertices, point(cx - 3.F, cy - 2.5F), point(cx + 3.F, cy - 2.5F),
-                              point(cx, cy + 2.5F), fill, fill, fill);
-            else
-                emit_triangle(vertices, point(cx - 2.5F, cy - 3.F), point(cx + 2.5F, cy),
-                              point(cx - 2.5F, cy + 3.F), fill, fill, fill);
-
-            return render_geometry(renderer, vertices);
-        };
-
-        const auto *selected = inspector_selected ? root.find(*inspector_selected) : nullptr;
-        const auto *hovered_node
-            = inspector_row_hovered
-                ? root.find(*inspector_row_hovered)
-                : (inspector_hovered ? root.find(*inspector_hovered) : nullptr);
-
-        // Outlines stay behind the panel so the page remains readable. The
-        // selected and hovered nodes are painted last and therefore win over
-        // the depth-colored outlines of their descendants.
-        auto selected_bounds = std::optional<rect> {};
-        auto hovered_bounds  = std::optional<rect> {};
-        auto draw_outlines   = [&](auto &&self, const node_data &node, int depth) -> kei::result<>
+    /// Outlines stay behind the panel so the page remains readable. The
+    /// selected and hovered nodes are painted last and therefore win over the
+    /// depth-colored outlines of their descendants.
+    [[nodiscard]]
+    auto draw_inspector_outlines(const node_data             &root,
+                                 const widget::layout_result &layout,
+                                 const node_data             *selected,
+                                 const node_data             *hovered_node,
+                                 const inspector_style       &style,
+                                 std::optional<rect>         &selected_bounds,
+                                 std::optional<rect>         &hovered_bounds) -> kei::result<>
+    {
+        auto draw_outlines
+            = [&](auto &&self, const node_data &node, int depth) -> kei::result<>
         {
             if (!node.visible) return {};
 
@@ -3182,12 +3168,11 @@ struct sleet::render_context::impl
 
             const bool is_selected = selected == &node;
             const bool is_hovered  = !is_selected and hovered_node == &node;
-            const auto tint        = is_selected
-                                         ? selected_color
+            const auto tint        = is_selected ? style.selected
                                      : is_hovered
-                                         ? hover_color
-                                         : palette[static_cast<std::size_t>(depth)
-                                                   % std::size(palette)];
+                                         ? style.hover
+                                         : style.palette[static_cast<std::size_t>(depth)
+                                                         % style.palette.size()];
 
             if (is_selected)
                 selected_bounds = *bounds;
@@ -3195,7 +3180,7 @@ struct sleet::render_context::impl
                 hovered_bounds = *bounds;
 
             if (!is_selected and !is_hovered)
-                if (auto res = draw_border(to_physical(*bounds), 0.F, tint, line_width); !res)
+                if (auto res = draw_border(to_physical(*bounds), 0.F, tint, style.line_width); !res)
                     return res;
 
             for (const auto &child : node.children)
@@ -3209,11 +3194,11 @@ struct sleet::render_context::impl
         if (hovered_bounds)
         {
             if (auto res = fill_raw(renderer, to_physical(*hovered_bounds),
-                                    color { hover_color.r, hover_color.g, hover_color.b, 28 });
+                                    color { style.hover.r, style.hover.g, style.hover.b, 28 });
                 !res)
                 return res;
-            if (auto res
-                = draw_border(to_physical(*hovered_bounds), 0.F, hover_color, line_width * 2.F);
+            if (auto res = draw_border(to_physical(*hovered_bounds), 0.F, style.hover,
+                                       style.line_width * 2.F);
                 !res)
                 return res;
         }
@@ -3222,110 +3207,30 @@ struct sleet::render_context::impl
         {
             if (auto res
                 = fill_raw(renderer, to_physical(*selected_bounds),
-                           color { selected_color.r, selected_color.g, selected_color.b, 24 });
+                           color { style.selected.r, style.selected.g, style.selected.b, 24 });
                 !res)
                 return res;
-            if (auto res = draw_border(to_physical(*selected_bounds), 0.F, selected_color,
-                                       line_width * 2.5F);
+            if (auto res = draw_border(to_physical(*selected_bounds), 0.F, style.selected,
+                                       style.line_width * 2.5F);
                 !res)
                 return res;
         }
 
-        // A small chip above the page widget names it without requiring the
-        // pointer to travel to the tree.
-        if (inspector_hovered)
-        {
-            const auto *chip_node   = root.find(*inspector_hovered);
-            const auto *chip_bounds = chip_node != nullptr ? layout.find(chip_node->id) : nullptr;
+        return {};
+    }
 
-            if (chip_node != nullptr and chip_bounds != nullptr)
-            {
-                const auto label = ellipsize(node_short_label(*chip_node), 48);
-                const auto width = text_width(label, caption);
 
-                if (width > 0.F)
-                {
-                    const auto chip = vec2 { width + 12.F, line_h + 6.F };
-
-                    auto x = std::clamp(chip_bounds->position.x, 4.F,
-                                        std::max(4.F, viewport.x - chip.x - 4.F));
-                    auto y = chip_bounds->position.y - chip.y - 2.F;
-                    if (y < 4.F)
-                        y = std::min(std::max(4.F, viewport.y - chip.y - 4.F),
-                                     chip_bounds->bottom() + 2.F);
-                    y = std::max(4.F, y);
-
-                    const auto chip_rect = rect { x, y, chip.x, chip.y };
-                    if (auto res
-                        = fill_rounded(renderer, to_physical(chip_rect), 4.F * scale, panel_bg);
-                        !res)
-                        return res;
-                    if (auto res
-                        = draw_border(to_physical(chip_rect), 4.F * scale, hover_color, line_width);
-                        !res)
-                        return res;
-                    if (auto res = draw_text_at(x + 6.F, y + 3.F, label, caption, foreground); !res)
-                        return res;
-                }
-            }
-        }
-
-        if (viewport.x < 300.F or viewport.y < 180.F)
-        {
-            inspector_panel.reset();
-            inspector_tree.reset();
-            inspector_hierarchy.clear();
-            inspector_visible.clear();
-            inspector_row_height     = 0.F;
-            inspector_content_height = 0.F;
-            inspector_row_hovered.reset();
-            inspector_keyboard_focus   = false;
-            inspector_pointer_captured = false;
-            return {};
-        }
-
-        const auto padding = 12.F;
-        const auto panel_width
-            = std::min(std::clamp(viewport.x * 0.46F, 360.F, 620.F), viewport.x - 24.F);
-        if (panel_width < 260.F)
-        {
-            inspector_panel.reset();
-            inspector_tree.reset();
-            inspector_hierarchy.clear();
-            inspector_visible.clear();
-            inspector_row_height     = 0.F;
-            inspector_content_height = 0.F;
-            inspector_row_hovered.reset();
-            inspector_keyboard_focus   = false;
-            inspector_pointer_captured = false;
-            return {};
-        }
-
-        const auto panel_x      = std::max(8.F, viewport.x - panel_width - 12.F);
-        const auto panel_y      = 12.F;
-        const auto panel_height = std::max(120.F, viewport.y - 24.F);
-        const auto panel        = rect { panel_x, panel_y, panel_width, panel_height };
-
-        const auto row_h       = std::max(20.F, row_line_h + 6.F);
-        const auto line_gap    = 2.F;
-        const auto header_h    = line_h + 12.F;
-        const auto indent      = inspector_row_indent;
-        const auto scrollbar_w = 6.F;
-        const auto tree_x      = panel_x + padding;
-        const auto tree_w      = panel_width - (padding * 2.F) - scrollbar_w - 6.F;
-
-        inspector_hierarchy.clear();
-        build_inspector_hierarchy(root, 0);
-        refresh_inspector_visible();
-
-        struct detail_line
-        {
-            std::string label;
-            std::string value;
-        };
-
-        auto       lines             = std::vector<detail_line> {};
-        const auto detail_char_width = std::max(1.F, text_width("M", row_font));
+    [[nodiscard]]
+    auto build_inspector_details(const node_data             &root,
+                                 const widget::layout_result &layout,
+                                 const node_data             *detail_node,
+                                 float                        panel_width,
+                                 const inspector_style       &style)
+        -> std::vector<inspector_detail_line>
+    {
+        auto       lines             = std::vector<inspector_detail_line> {};
+        const auto detail_char_width
+            = std::max(1.F, inspector_text_width("M", style.row_font));
         const auto max_detail_bytes
             = static_cast<std::size_t>(std::max(12.F, (panel_width - 32.F) / detail_char_width));
         const auto add_note = [&lines, max_detail_bytes](std::string text)
@@ -3337,11 +3242,6 @@ struct sleet::render_context::impl
                 = max_detail_bytes > label.size() ? max_detail_bytes - label.size() : 0;
             lines.push_back({ std::move(label), ellipsize(value, budget) });
         };
-
-        const auto  detail_id   = inspector_selected ? inspector_selected
-                                : inspector_hovered  ? inspector_hovered
-                                                     : inspector_row_hovered;
-        const auto *detail_node = detail_id ? root.find(*detail_id) : nullptr;
 
         if (detail_node != nullptr)
         {
@@ -3407,6 +3307,398 @@ struct sleet::render_context::impl
             add_note("Click a node to inspect it.");
         }
 
+        return lines;
+    }
+
+
+    [[nodiscard]]
+    auto draw_inspector_tree(const widget::layout_result &layout,
+                             const rect                  &tree,
+                             float                        row_h,
+                             float                        indent,
+                             const inspector_style       &style) -> kei::result<>
+    {
+        if (tree.size.y <= 0.F) return {};
+
+        const auto     physical_tree = to_physical(tree);
+        const SDL_Rect clip {
+            .x = static_cast<int>(std::floor(physical_tree.position.x)),
+            .y = static_cast<int>(std::floor(physical_tree.position.y)),
+            .w = std::max(0, static_cast<int>(std::ceil(physical_tree.size.x))),
+            .h = std::max(0, static_cast<int>(std::ceil(physical_tree.size.y))),
+        };
+
+        if (!SDL_SetRenderClipRect(renderer, &clip))
+            return sleet::sdl_error { "Failed to clip the inspector tree." }.unexpected();
+
+        for (std::size_t i = 0; i < inspector_visible.size(); i++)
+        {
+            const auto row = inspector_row_rect(i);
+            if (row.bottom() <= tree.position.y or row.position.y >= tree.bottom()) continue;
+
+            const auto &entry       = inspector_hierarchy[inspector_visible[i]];
+            const bool  is_selected = inspector_selected and *inspector_selected == entry.id;
+            const bool  is_hovered
+                = inspector_row_hovered and *inspector_row_hovered == entry.id;
+
+            if (is_selected)
+            {
+                if (auto res = fill_raw(renderer, to_physical(row), style.row_pin_bg); !res)
+                    return res;
+            }
+            else if (is_hovered)
+            {
+                if (auto res = fill_raw(renderer, to_physical(row), style.row_hover_bg); !res)
+                    return res;
+            }
+
+            if (is_selected)
+                if (auto res = fill_raw(
+                        renderer,
+                        to_physical(rect { row.position.x, row.position.y, 2.F, row.size.y }),
+                        style.hover);
+                    !res)
+                    return res;
+
+            // Faint guides keep deep hierarchies readable without relying
+            // on indentation alone.
+            for (int d = 0; d < entry.depth; d++)
+            {
+                const auto gx = row.position.x + 6.F + (static_cast<float>(d) * indent) + 4.F;
+                const auto guide = is_selected ? color { 78, 116, 154, 220 } : style.guide;
+
+                if (auto res = draw_line_aa(renderer, to_physical(vec2 { gx, row.position.y }),
+                                            to_physical(vec2 { gx, row.bottom() + 1.F }),
+                                            style.line_width, guide);
+                    !res)
+                    return res;
+            }
+
+            const auto disclosure_x
+                = row.position.x + 6.F + (static_cast<float>(entry.depth) * indent);
+            if (entry.has_children)
+            {
+                const auto cx      = disclosure_x + 4.F;
+                const auto cy      = row.position.y + (row_h / 2.F);
+                const auto chevron = is_selected         ? color { 255, 255, 255, 255 }
+                                   : entry.node->visible ? color { 170, 180, 195, 255 }
+                                                         : color { 104, 111, 121, 255 };
+
+                if (auto res
+                    = draw_inspector_triangle(cx, cy, !inspector_collapsed.contains(entry.id),
+                                              chevron);
+                    !res)
+                    return res;
+            }
+
+            const auto token_color = [&](node_token_style token_style) -> color
+            {
+                if (!entry.node->visible and !is_selected) return style.muted;
+
+                // Selected rows keep the syntax colors but brighten them so
+                // the pinned node still reads as a browser element row.
+                if (is_selected)
+                {
+                    switch (token_style)
+                    {
+                    case node_token_style::punctuation: return color { 200, 212, 228, 255 };
+                    case node_token_style::tag:         return color { 135, 205, 255, 255 };
+                    case node_token_style::control:     return color { 120, 228, 205, 255 };
+                    case node_token_style::id:          return color { 255, 220, 150, 255 };
+                    case node_token_style::attribute:   return color { 225, 185, 255, 255 };
+                    case node_token_style::string:      return color { 190, 230, 170, 255 };
+                    }
+                }
+
+                switch (token_style)
+                {
+                case node_token_style::punctuation: return style.syntax_punctuation;
+                case node_token_style::tag:         return style.syntax_tag;
+                case node_token_style::control:     return style.syntax_control;
+                case node_token_style::id:          return style.syntax_id;
+                case node_token_style::attribute:   return style.syntax_attribute;
+                case node_token_style::string:      return style.syntax_string;
+                }
+
+                return style.foreground;
+            };
+
+            const auto row_text = node_row_label(*entry.node, layout.find(entry.id));
+
+            const auto text_x = disclosure_x + 12.F;
+            if (row.right() - text_x - 6.F <= 0.F) continue;
+
+            const auto text_y        = row.position.y + ((row_h - style.row_line_h) / 2.F);
+            const auto closing_width = inspector_text_width(">", style.row_font);
+            auto       cursor        = text_x;
+            auto       truncated     = false;
+
+            for (std::size_t token_index = 0; token_index < row_text.primary.size(); token_index++)
+            {
+                const auto &token = row_text.primary[token_index];
+                const auto  last  = token_index + 1 == row_text.primary.size();
+                const auto  available
+                    = row.right() - cursor - 6.F - (last ? 0.F : closing_width);
+                if (available <= 0.F)
+                {
+                    truncated = true;
+                    break;
+                }
+
+                const auto width = inspector_text_width(token.text, style.row_font);
+                if (width <= available)
+                {
+                    if (auto res = draw_inspector_text(cursor, text_y, token.text, style.row_font,
+                                                       token_color(token.style));
+                        !res)
+                        return res;
+                    cursor += width;
+                    continue;
+                }
+
+                if (last)
+                {
+                    truncated = true;
+                    break;
+                }
+
+                const auto max_bytes = static_cast<std::size_t>(
+                    std::max(8.F, available / (style.row_line_h * 0.55F)));
+                const auto clipped = ellipsize(token.text, max_bytes);
+                if (!clipped.empty())
+                {
+                    if (auto res = draw_inspector_text(cursor, text_y, clipped, style.row_font,
+                                                       token_color(token.style));
+                        !res)
+                        return res;
+                    cursor += inspector_text_width(clipped, style.row_font);
+                }
+
+                truncated = true;
+                break;
+            }
+
+            // Keep the tag visually closed even when an attribute is cut.
+            if (truncated and !row_text.primary.empty() and row_text.primary.back().text == ">")
+            {
+                const auto available = row.right() - cursor - 6.F;
+                if (available >= closing_width)
+                    if (auto res = draw_inspector_text(cursor, text_y, ">", style.row_font,
+                                                       token_color(node_token_style::punctuation));
+                        !res)
+                        return res;
+            }
+
+            if (truncated or row_text.meta.empty()) continue;
+
+            const auto meta_x    = cursor + 10.F;
+            const auto available = row.right() - meta_x - 6.F;
+            if (available <= 10.F) continue;
+
+            const auto meta = row_text.meta;
+            if (inspector_text_width(meta, style.row_font) > available) continue;
+
+            auto meta_color = is_selected ? color { 205, 214, 226, 255 } : style.syntax_meta;
+            if (!entry.node->visible and !is_selected)
+                meta_color = color { 104, 111, 121, 255 };
+
+            if (auto res = draw_inspector_text(meta_x, text_y, meta, style.row_font, meta_color);
+                !res)
+                return res;
+        }
+
+        return apply_viewport_clip();
+    }
+
+
+    /// Drops every cached inspector geometry and interaction flag. Called when
+    /// the inspector is disabled or the viewport is too small to host it.
+    void reset_inspector_state() noexcept
+    {
+        inspector_panel.reset();
+        inspector_tree.reset();
+        inspector_hierarchy.clear();
+        inspector_visible.clear();
+        inspector_row_height     = 0.F;
+        inspector_content_height = 0.F;
+        inspector_row_hovered.reset();
+        inspector_keyboard_focus   = false;
+        inspector_pointer_captured = false;
+    }
+
+
+    [[nodiscard]]
+    auto draw_inspector(const node_data &root, const widget::layout_result &layout) -> kei::result<>
+    {
+        if (!inspector_enabled)
+        {
+            reset_inspector_state();
+            return {};
+        }
+
+        // A view rebuild can remove the selected or hovered node. Drop stale
+        // ids so the panel never references a widget that no longer exists.
+        if (inspector_selected and root.find(*inspector_selected) == nullptr)
+            inspector_selected.reset();
+        if (inspector_row_hovered and root.find(*inspector_row_hovered) == nullptr)
+            inspector_row_hovered.reset();
+        std::erase_if(inspector_collapsed,
+                      [&root](const widget::widget_id &id) { return root.find(id) == nullptr; });
+
+        const auto scale      = pixel_scale;
+        const auto line_width = std::max(1.F, scale);
+        const auto hover_color
+            = theme.focus.value_or(theme.accent.value_or(color { 90, 170, 255, 230 }));
+        const auto selected_color = color { 255, 205, 120, 245 };
+
+        auto caption = font_spec { .role = font_role::caption };
+        auto line_h  = 14.F;
+        if (auto font = get_font(caption))
+            line_h = std::max(12.F, static_cast<float>(TTF_GetFontHeight(*font)) / scale);
+
+        auto row_font   = font_spec { .role = font_role::code, .size = 12.F };
+        auto row_line_h = 14.F;
+        if (auto font = get_font(row_font))
+            row_line_h = std::max(12.F, static_cast<float>(TTF_GetFontHeight(*font)) / scale);
+
+        const auto foreground   = color { 232, 235, 240, 255 };
+        const auto muted        = color { 150, 158, 170, 255 };
+        const auto panel_bg     = color { 16, 18, 22, 236 };
+        const auto panel_border = color { 70, 78, 90, 220 };
+        const auto tree_bg      = color { 11, 13, 17, 255 };
+        const auto row_hover_bg = color { 38, 43, 51, 255 };
+        const auto row_pin_bg   = color { 38, 80, 122, 255 };
+        const auto divider      = color { 60, 66, 76, 220 };
+        const auto guide_color  = color { 48, 55, 66, 220 };
+
+        const auto syntax_punctuation = color { 128, 138, 152, 255 };
+        const auto syntax_tag         = color { 95, 180, 232, 255 };
+        const auto syntax_control     = color { 78, 201, 176, 255 };
+        const auto syntax_id          = color { 229, 192, 123, 255 };
+        const auto syntax_attribute   = color { 198, 146, 234, 255 };
+        const auto syntax_string      = color { 163, 209, 138, 255 };
+        const auto syntax_meta        = color { 126, 134, 146, 255 };
+
+        const auto style = inspector_style {
+            .scale      = scale,
+            .line_width = line_width,
+            .row_line_h = row_line_h,
+            .hover      = hover_color,
+            .selected   = selected_color,
+            .foreground = foreground,
+            .muted      = muted,
+            .row_hover_bg = row_hover_bg,
+            .row_pin_bg   = row_pin_bg,
+            .guide        = guide_color,
+            .syntax_punctuation = syntax_punctuation,
+            .syntax_tag         = syntax_tag,
+            .syntax_control     = syntax_control,
+            .syntax_id          = syntax_id,
+            .syntax_attribute   = syntax_attribute,
+            .syntax_string      = syntax_string,
+            .syntax_meta        = syntax_meta,
+            .row_font           = row_font,
+            .palette =
+                {
+                    color { 82, 190, 255, 210 },
+                    color { 120, 220, 150, 200 },
+                    color { 245, 205, 110, 200 },
+                    color { 230, 140, 230, 200 },
+                    color { 245, 160, 120, 200 },
+                },
+        };
+
+        const auto *selected = inspector_selected ? root.find(*inspector_selected) : nullptr;
+        const auto *hovered_node
+            = inspector_row_hovered
+                ? root.find(*inspector_row_hovered)
+                : (inspector_hovered ? root.find(*inspector_hovered) : nullptr);
+
+        auto selected_bounds = std::optional<rect> {};
+        auto hovered_bounds  = std::optional<rect> {};
+        if (auto res = draw_inspector_outlines(root, layout, selected, hovered_node, style,
+                                               selected_bounds, hovered_bounds);
+            !res)
+            return res;
+
+        // A small chip above the page widget names it without requiring the
+        // pointer to travel to the tree.
+        if (inspector_hovered)
+        {
+            const auto *chip_node   = root.find(*inspector_hovered);
+            const auto *chip_bounds = chip_node != nullptr ? layout.find(chip_node->id) : nullptr;
+
+            if (chip_node != nullptr and chip_bounds != nullptr)
+            {
+                const auto label = ellipsize(node_short_label(*chip_node), 48);
+                const auto width = inspector_text_width(label, caption);
+
+                if (width > 0.F)
+                {
+                    const auto chip = vec2 { width + 12.F, line_h + 6.F };
+
+                    auto x = std::clamp(chip_bounds->position.x, 4.F,
+                                        std::max(4.F, viewport.x - chip.x - 4.F));
+                    auto y = chip_bounds->position.y - chip.y - 2.F;
+                    if (y < 4.F)
+                        y = std::min(std::max(4.F, viewport.y - chip.y - 4.F),
+                                     chip_bounds->bottom() + 2.F);
+                    y = std::max(4.F, y);
+
+                    const auto chip_rect = rect { x, y, chip.x, chip.y };
+                    if (auto res
+                        = fill_rounded(renderer, to_physical(chip_rect), 4.F * scale, panel_bg);
+                        !res)
+                        return res;
+                    if (auto res
+                        = draw_border(to_physical(chip_rect), 4.F * scale, hover_color, line_width);
+                        !res)
+                        return res;
+                    if (auto res = draw_inspector_text(x + 6.F, y + 3.F, label, caption, foreground); !res)
+                        return res;
+                }
+            }
+        }
+
+        if (viewport.x < 300.F or viewport.y < 180.F)
+        {
+            reset_inspector_state();
+            return {};
+        }
+
+        const auto padding = 12.F;
+        const auto panel_width
+            = std::min(std::clamp(viewport.x * 0.46F, 360.F, 620.F), viewport.x - 24.F);
+        if (panel_width < 260.F)
+        {
+            reset_inspector_state();
+            return {};
+        }
+
+        const auto panel_x      = std::max(8.F, viewport.x - panel_width - 12.F);
+        const auto panel_y      = 12.F;
+        const auto panel_height = std::max(120.F, viewport.y - 24.F);
+        const auto panel        = rect { panel_x, panel_y, panel_width, panel_height };
+
+        const auto row_h       = std::max(20.F, row_line_h + 6.F);
+        const auto line_gap    = 2.F;
+        const auto header_h    = line_h + 12.F;
+        const auto indent      = inspector_row_indent;
+        const auto scrollbar_w = 6.F;
+        const auto tree_x      = panel_x + padding;
+        const auto tree_w      = panel_width - (padding * 2.F) - scrollbar_w - 6.F;
+
+        inspector_hierarchy.clear();
+        build_inspector_hierarchy(root, 0);
+        refresh_inspector_visible();
+
+        const auto  detail_id   = inspector_selected ? inspector_selected
+                                : inspector_hovered  ? inspector_hovered
+                                                     : inspector_row_hovered;
+        const auto *detail_node = detail_id ? root.find(*detail_id) : nullptr;
+
+        auto lines = build_inspector_details(root, layout, detail_node, panel_width, style);
+
         const auto details_title_h   = line_h + 6.F;
         const auto details_content_h = details_title_h + 4.F
                                      + (static_cast<float>(lines.size()) * (row_line_h + line_gap))
@@ -3456,16 +3748,16 @@ struct sleet::render_context::impl
             !res)
             return res;
 
-        if (auto res = draw_text_at(
+        if (auto res = draw_inspector_text(
                 panel_x + padding, panel_y + padding, "SLEET INSPECTOR",
                 font_spec { .role = font_role::caption, .weight = font_weight::bold }, hover_color);
             !res)
             return res;
 
         const auto count_label = std::format("{} nodes", inspector_hierarchy.size());
-        const auto count_width = text_width(count_label, caption);
+        const auto count_width = inspector_text_width(count_label, caption);
         if (count_width > 0.F)
-            if (auto res = draw_text_at(panel_x + panel_width - padding - count_width,
+            if (auto res = draw_inspector_text(panel_x + panel_width - padding - count_width,
                                         panel_y + padding, count_label, caption, muted);
                 !res)
                 return res;
@@ -3481,196 +3773,7 @@ struct sleet::render_context::impl
         if (auto res = fill_rounded(renderer, to_physical(tree), 5.F * scale, tree_bg); !res)
             return res;
 
-        if (tree.size.y > 0.F)
-        {
-            const auto     physical_tree = to_physical(tree);
-            const SDL_Rect clip {
-                .x = static_cast<int>(std::floor(physical_tree.position.x)),
-                .y = static_cast<int>(std::floor(physical_tree.position.y)),
-                .w = std::max(0, static_cast<int>(std::ceil(physical_tree.size.x))),
-                .h = std::max(0, static_cast<int>(std::ceil(physical_tree.size.y))),
-            };
-
-            if (!SDL_SetRenderClipRect(renderer, &clip))
-                return sleet::sdl_error { "Failed to clip the inspector tree." }.unexpected();
-
-            for (std::size_t i = 0; i < inspector_visible.size(); i++)
-            {
-                const auto row = inspector_row_rect(i);
-                if (row.bottom() <= tree.position.y or row.position.y >= tree.bottom()) continue;
-
-                const auto &entry       = inspector_hierarchy[inspector_visible[i]];
-                const bool  is_selected = inspector_selected and *inspector_selected == entry.id;
-                const bool  is_hovered
-                    = inspector_row_hovered and *inspector_row_hovered == entry.id;
-
-                if (is_selected)
-                {
-                    if (auto res = fill_raw(renderer, to_physical(row), row_pin_bg); !res)
-                        return res;
-                }
-                else if (is_hovered)
-                {
-                    if (auto res = fill_raw(renderer, to_physical(row), row_hover_bg); !res)
-                        return res;
-                }
-
-                if (is_selected)
-                    if (auto res = fill_raw(
-                            renderer,
-                            to_physical(rect { row.position.x, row.position.y, 2.F, row.size.y }),
-                            hover_color);
-                        !res)
-                        return res;
-
-                // Faint guides keep deep hierarchies readable without relying
-                // on indentation alone.
-                for (int d = 0; d < entry.depth; d++)
-                {
-                    const auto gx = row.position.x + 6.F + (static_cast<float>(d) * indent) + 4.F;
-                    const auto guide = is_selected ? color { 78, 116, 154, 220 } : guide_color;
-
-                    if (auto res = draw_line_aa(renderer, to_physical(vec2 { gx, row.position.y }),
-                                                to_physical(vec2 { gx, row.bottom() + 1.F }),
-                                                line_width, guide);
-                        !res)
-                        return res;
-                }
-
-                const auto disclosure_x
-                    = row.position.x + 6.F + (static_cast<float>(entry.depth) * indent);
-                if (entry.has_children)
-                {
-                    const auto cx      = disclosure_x + 4.F;
-                    const auto cy      = row.position.y + (row_h / 2.F);
-                    const auto chevron = is_selected         ? color { 255, 255, 255, 255 }
-                                       : entry.node->visible ? color { 170, 180, 195, 255 }
-                                                             : color { 104, 111, 121, 255 };
-
-                    if (auto res
-                        = draw_triangle(cx, cy, !inspector_collapsed.contains(entry.id), chevron);
-                        !res)
-                        return res;
-                }
-
-                const auto token_color = [&](node_token_style style) -> color
-                {
-                    if (!entry.node->visible and !is_selected) return muted;
-
-                    // Selected rows keep the syntax colors but brighten them so
-                    // the pinned node still reads as a browser element row.
-                    if (is_selected)
-                    {
-                        switch (style)
-                        {
-                        case node_token_style::punctuation: return color { 200, 212, 228, 255 };
-                        case node_token_style::tag:         return color { 135, 205, 255, 255 };
-                        case node_token_style::control:     return color { 120, 228, 205, 255 };
-                        case node_token_style::id:          return color { 255, 220, 150, 255 };
-                        case node_token_style::attribute:   return color { 225, 185, 255, 255 };
-                        case node_token_style::string:      return color { 190, 230, 170, 255 };
-                        }
-                    }
-
-                    switch (style)
-                    {
-                    case node_token_style::punctuation: return syntax_punctuation;
-                    case node_token_style::tag:         return syntax_tag;
-                    case node_token_style::control:     return syntax_control;
-                    case node_token_style::id:          return syntax_id;
-                    case node_token_style::attribute:   return syntax_attribute;
-                    case node_token_style::string:      return syntax_string;
-                    }
-
-                    return foreground;
-                };
-
-                const auto row_text = node_row_label(*entry.node, layout.find(entry.id));
-
-                const auto text_x = disclosure_x + 12.F;
-                if (row.right() - text_x - 6.F <= 0.F) continue;
-
-                const auto text_y        = row.position.y + ((row_h - row_line_h) / 2.F);
-                const auto closing_width = text_width(">", row_font);
-                auto       cursor        = text_x;
-                auto       truncated     = false;
-
-                for (std::size_t token_index = 0; token_index < row_text.primary.size();
-                     token_index++)
-                {
-                    const auto &token = row_text.primary[token_index];
-                    const auto  last  = token_index + 1 == row_text.primary.size();
-                    const auto  available
-                        = row.right() - cursor - 6.F - (last ? 0.F : closing_width);
-                    if (available <= 0.F)
-                    {
-                        truncated = true;
-                        break;
-                    }
-
-                    const auto width = text_width(token.text, row_font);
-                    if (width <= available)
-                    {
-                        if (auto res = draw_text_at(cursor, text_y, token.text, row_font,
-                                                    token_color(token.style));
-                            !res)
-                            return res;
-                        cursor += width;
-                        continue;
-                    }
-
-                    if (last)
-                    {
-                        truncated = true;
-                        break;
-                    }
-
-                    const auto max_bytes
-                        = static_cast<std::size_t>(std::max(8.F, available / (row_line_h * 0.55F)));
-                    const auto clipped = ellipsize(token.text, max_bytes);
-                    if (!clipped.empty())
-                    {
-                        if (auto res = draw_text_at(cursor, text_y, clipped, row_font,
-                                                    token_color(token.style));
-                            !res)
-                            return res;
-                        cursor += text_width(clipped, row_font);
-                    }
-
-                    truncated = true;
-                    break;
-                }
-
-                // Keep the tag visually closed even when an attribute is cut.
-                if (truncated and !row_text.primary.empty() and row_text.primary.back().text == ">")
-                {
-                    const auto available = row.right() - cursor - 6.F;
-                    if (available >= closing_width)
-                        if (auto res = draw_text_at(cursor, text_y, ">", row_font,
-                                                    token_color(node_token_style::punctuation));
-                            !res)
-                            return res;
-                }
-
-                if (truncated or row_text.meta.empty()) continue;
-
-                const auto meta_x    = cursor + 10.F;
-                const auto available = row.right() - meta_x - 6.F;
-                if (available <= 10.F) continue;
-
-                const auto meta = row_text.meta;
-                if (text_width(meta, row_font) > available) continue;
-
-                auto meta_color = is_selected ? color { 205, 214, 226, 255 } : syntax_meta;
-                if (!entry.node->visible and !is_selected)
-                    meta_color = color { 104, 111, 121, 255 };
-
-                if (auto res = draw_text_at(meta_x, text_y, meta, row_font, meta_color); !res)
-                    return res;
-            }
-
-            if (auto res = apply_viewport_clip(); !res) return res;
-        }
+        if (auto res = draw_inspector_tree(layout, tree, row_h, indent, style); !res) return res;
 
         if (inspector_content_height > tree.size.y and tree.size.y > 0.F)
         {
@@ -3708,7 +3811,7 @@ struct sleet::render_context::impl
 
             const auto title = inspector_selected ? std::string { "DETAILS   pinned" }
                                                   : std::string { "DETAILS" };
-            if (auto res = draw_text_at(
+            if (auto res = draw_inspector_text(
                     panel_x + padding, details_top, title,
                     font_spec { .role = font_role::caption, .weight = font_weight::bold },
                     inspector_selected ? selected_color : muted);
@@ -3722,13 +3825,13 @@ struct sleet::render_context::impl
                 if (!line.label.empty())
                 {
                     if (auto res
-                        = draw_text_at(line_x, cursor_y, line.label, row_font, syntax_meta);
+                        = draw_inspector_text(line_x, cursor_y, line.label, row_font, syntax_meta);
                         !res)
                         return res;
-                    line_x += text_width(line.label, row_font);
+                    line_x += inspector_text_width(line.label, row_font);
                 }
 
-                if (auto res = draw_text_at(line_x, cursor_y, line.value, row_font, foreground);
+                if (auto res = draw_inspector_text(line_x, cursor_y, line.value, row_font, foreground);
                     !res)
                     return res;
                 cursor_y += row_line_h + line_gap;
@@ -3738,7 +3841,7 @@ struct sleet::render_context::impl
                 = ellipsize("Click to pin  |  arrows navigate  |  Esc release",
                             static_cast<std::size_t>(std::max(12.F, (panel_width - 32.F) / 6.4F)));
             if (auto res
-                = draw_text_at(panel_x + padding, panel_y + panel_height - padding - line_h, hint,
+                = draw_inspector_text(panel_x + padding, panel_y + panel_height - padding - line_h, hint,
                                caption, muted);
                 !res)
                 return res;
@@ -3957,6 +4060,9 @@ auto sleet::render_context::measure_lines(std::string_view         text,
 auto sleet::render_context::render(const widget::node_data     &root,
                                    const widget::layout_result &layout) -> kei::result<>
 {
+    // Interaction state is fixed for the duration of a frame.
+    m_impl->amounts_cache.clear();
+
     const auto background = m_impl->theme.base.bg.value_or(color { 0, 0, 0, 255 });
     if (!SDL_SetRenderDrawColor(m_impl->renderer, background.r, background.g, background.b,
                                 background.a))
