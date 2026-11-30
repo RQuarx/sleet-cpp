@@ -487,6 +487,70 @@ const boost::ut::suite application_tests = []
                    or theme_event->appearance == sleet::system_theme::dark);
     };
 
+    "a canceled touch does not activate a control"_test = []
+    {
+        using namespace sleet::widget;
+
+        auto theme = theme::default_dark();
+        if (!has_body_font(theme)) return;
+
+        struct state
+        { int activations = 0; };
+
+        struct message
+        { std::string action; };
+
+        using app = sleet::application<state, message>;
+
+        auto observed = state {};
+        auto frame    = 0;
+
+        auto instance = app { "sleet-touch-cancel-test", 320, 240, std::move(theme) };
+        instance
+            .on_boot([]() -> kei::result<std::pair<state, message>>
+                     { return std::pair { state {}, message {} }; })
+            .on_update(
+                [](state &current, const message &value) -> kei::result<>
+                {
+                    if (value.action == "touch") current.activations++;
+                    return {};
+                })
+            .on_view(
+                [&observed](const state &current)
+                {
+                    observed = current;
+                    return column()[button("Touch", "touch") | width(200.F) | height(40.F)]
+                         | width(200.F) | height(100.F);
+                })
+            .on_event(
+                [](const sleet::event &input) -> std::optional<message>
+                {
+                    if (input.type == sleet::event::kind::mouse_up and input.action == "touch")
+                        return message { "touch" };
+                    return std::nullopt;
+                })
+            .on_subscription(
+                [&frame]() -> std::optional<message>
+                {
+                    switch (++frame)
+                    {
+                    case 2: push_finger(SDL_EVENT_FINGER_DOWN, 0.25F, 0.1F); break;
+                    case 3: push_finger(SDL_EVENT_FINGER_CANCELED, 0.25F, 0.1F); break;
+                    case 4: push_finger(SDL_EVENT_FINGER_DOWN, 0.25F, 0.1F); break;
+                    case 5: push_finger(SDL_EVENT_FINGER_UP, 0.25F, 0.1F); break;
+                    case 6: push_quit(); break;
+                    default: break;
+                    }
+
+                    return std::nullopt;
+                });
+
+        expect(eq(instance.run(), 0));
+
+        // The canceled gesture must not count, while the completed one must.
+        expect(eq(observed.activations, 1));
+    };
+
     "Enter inserts a newline in a text area and Ctrl+Enter submits"_test = []
     {
         using namespace sleet::widget;

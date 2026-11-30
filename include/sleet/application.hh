@@ -2165,6 +2165,29 @@ namespace sleet
                     ++it;
             }
 
+            // Text scroll offsets and caret goals belong to text inputs. A view
+            // rebuild can remove or repurpose a widget, so drop anything that
+            // no longer maps to the field that produced it.
+            for (auto it = current.text_scrolls.begin(); it != current.text_scrolls.end();)
+            {
+                const auto *node = find_node(current, it->first);
+                if (node == nullptr or node->control != widget::control_kind::text_input
+                    or !node->multiline)
+                    it = current.text_scrolls.erase(it);
+                else
+                    ++it;
+            }
+
+            for (auto it = current.text_caret_goals.begin();
+                 it != current.text_caret_goals.end();)
+            {
+                const auto *node = find_node(current, it->first);
+                if (node == nullptr or node->control != widget::control_kind::text_input)
+                    it = current.text_caret_goals.erase(it);
+                else
+                    ++it;
+            }
+
             if (current.focused)
             {
                 const auto *node = find_node(current, *current.focused);
@@ -4687,9 +4710,19 @@ namespace sleet
                 if (!m_touch_active or finger.fingerID != m_touch_finger) return;
                 break;
             case SDL_EVENT_FINGER_UP:
-            case SDL_EVENT_FINGER_CANCELED:
                 if (!m_touch_active or finger.fingerID != m_touch_finger) return;
                 break;
+            case SDL_EVENT_FINGER_CANCELED:
+                if (!m_touch_active or finger.fingerID != m_touch_finger) return;
+
+                // A canceled gesture never completes, so drop the captured
+                // state without synthesizing a release at the finger's last
+                // position. Doing so would activate the pressed control.
+                m_touch_active = false;
+                m_touch_finger = 0;
+                clear_pointer_state(current);
+                (void)context.inspector_pointer_up(-1.F, -1.F);
+                return;
             default: return;
             }
 
