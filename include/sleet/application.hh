@@ -44,13 +44,14 @@
 #include "sleet/widget/node.hh"
 #include "sleet/widget/scroll.hh"
 #include "sleet/widget/theme.hh"
+#include "sleet/widgets.hh"
 
 
 /// Whether the built-in inspector is available without an explicit opt-in.
 /// Debug builds enable it; release builds leave it off until the application
 /// calls \c set_inspector_enabled. Define this to 0 or 1 before including the
 /// header to override the default. Set the \c SLEET_INSPECTOR environment
-/// variable to \c 0 at runtime to start with the overlay hidden.
+/// variable to \c 0 at runtime to start with the inspector hidden.
 #if !defined(SLEET_ENABLE_INSPECTOR)
 #    if defined(NDEBUG)
 #        define SLEET_ENABLE_INSPECTOR 0
@@ -954,6 +955,7 @@ namespace sleet
             if (m_inspector_enabled == value) return;
             m_inspector_enabled = value;
             m_redraw_requested  = true;
+            m_inspector_changed = true;
 
             if (!value and m_context != nullptr)
             {
@@ -963,13 +965,13 @@ namespace sleet
         }
 
 
-        /// Returns whether the inspector overlay is currently drawn.
+        /// Returns whether the inspector sidebar is currently shown.
         [[nodiscard]]
         auto inspector_enabled() const noexcept -> bool
         { return m_inspector_enabled; }
 
 
-        /// Flips the inspector overlay.
+        /// Flips the inspector sidebar.
         void toggle_inspector() noexcept { set_inspector_enabled(!m_inspector_enabled); }
 
 
@@ -1092,6 +1094,11 @@ namespace sleet
         }
 
     private:
+        /// Internal ids and actions used to dock the inspector without
+        /// exposing them to application events.
+        static constexpr auto inspector_bar_id        = "sleet.inspector.bar";
+        static constexpr auto inspector_toggle_action = "sleet.inspector.toggle";
+
         std::unique_ptr<SDL_Window, _impl::window_deleter>     m_window;
         std::unique_ptr<SDL_Renderer, _impl::renderer_deleter> m_renderer;
 
@@ -1114,8 +1121,14 @@ namespace sleet
         /// Disables easing globally, for accessibility settings.
         bool m_reduced_motion = false;
 
-        /// Whether the built-in inspector overlay is drawn.
+        /// Whether the built-in inspector sidebar is drawn.
         bool m_inspector_enabled = SLEET_ENABLE_INSPECTOR != 0;
+
+        /// Whether the inspector's bar pane is collapsed to the right edge.
+        bool m_inspector_collapsed = false;
+
+        /// The inspector was toggled, so the page tree must be re-wrapped.
+        bool m_inspector_changed = false;
 
         /// Whether a synthetic pointer event came from touch input.
         bool m_touch_input = false;
@@ -3776,6 +3789,7 @@ namespace sleet
                     current.dirty = true;
                 }
 
+                mark_layout_dirty(current);
                 use_default_cursor();
                 return;
             }
@@ -3837,7 +3851,7 @@ namespace sleet
                         }
 
                         use_default_cursor();
-                        current.dirty = true;
+                        mark_layout_dirty(current);
                         return;
                     }
 
@@ -3863,7 +3877,6 @@ namespace sleet
             }
 
             const auto *hit = hit_at(current, native.button.x, native.button.y);
-
             // The middle button pans the nearest scrollable view. Starting
             // from the visible offset avoids a jump when an eased wheel scroll
             // is still in flight.
@@ -3924,6 +3937,24 @@ namespace sleet
 
             if (native.button.button == SDL_BUTTON_LEFT and is_down)
             {
+                // The divider is the bar's own handle. Toggling the pane here
+                // keeps the change immediate even when the view rebuilds later.
+                if (hit != nullptr and hit->is_bar() and current.layout)
+                    if (auto *bar = find_node(current, hit->id);
+                        bar != nullptr and bar->is_bar() and !bar->bar_toggle_action.empty())
+                        if (const auto divider = widget::bar_divider_rect(*bar, *current.layout);
+                            divider and divider->contains(point))
+                        {
+                            bar->bar_collapsed = !bar->bar_collapsed;
+                            if (bar->id == widget::widget_id { inspector_bar_id })
+                                m_inspector_collapsed = bar->bar_collapsed;
+                            else
+                                emit_action(current, event::kind::activate, *bar,
+                                            bar->bar_toggle_action);
+                            mark_layout_dirty(current);
+                            return;
+                        }
+
                 close_combos_outside(current, hit);
                 update_focus_from_hit(current, hit);
                 handle_control_press(current, context, hit, point,
@@ -4299,7 +4330,7 @@ namespace sleet
 
             if (m_inspector_enabled and context.inspector_wheel(point.x, point.y, native.wheel.y))
             {
-                current.dirty = true;
+                mark_layout_dirty(current);
                 return;
             }
 
@@ -4559,7 +4590,7 @@ namespace sleet
 
                 if (context.inspector_key(native.key.key))
                 {
-                    current.dirty = true;
+                    mark_layout_dirty(current);
                     return;
                 }
 
@@ -5092,6 +5123,63 @@ namespace sleet
         }
 
 
+        /// Wraps a page tree and the inspector panel in a bar. The panel is the
+        /// fixed pane on the right, so page layout shrinks to the remaining
+        /// width instead of being covered by an overlay.
+        [[nodiscard]]
+        auto wrap_inspector(widget::node_data page, const widget::layout_result *previous_layout)
+            -> widget::node_data
+        {
+            auto panel = m_context->inspector_panel_node(page, previous_layout);
+            if (!panel) return page;
+
+            auto options = widget::bar_options {
+                .orientation   = widget::bar_orientation::horizontal,
+                .side          = widget::bar_side::end,
+                .pane_size     = m_context->inspector_panel_width(),
+                .divider_size  = 6.F,
+                .collapsed     = m_inspector_collapsed,
+                .toggle_action = std::string { inspector_toggle_action },
+            };
+
+            auto result = widget::to_data(widget::bar(std::move(options)));
+            result.id   = widget::widget_id { inspector_bar_id };
+            result.children.reserve(2);
+            result.children.push_back(std::move(*panel));
+            result.children.push_back(std::move(page));
+            return result;
+        }
+
+
+        /// Replaces the panel subtree without rebuilding the page. Inspector
+        /// interaction changes selection, hover, and scroll visuals, so the
+        /// caller lays the tree out again afterwards.
+        auto refresh_inspector(session &current) -> bool
+        {
+            if (!m_context or !current.tree) return true;
+
+            auto *bar = current.tree->find(inspector_bar_id);
+            if (bar == nullptr or !bar->is_bar() or bar->children.size() != 2) return true;
+
+            auto &page  = bar->children[1];
+            auto  panel = m_context->inspector_panel_node(page, current.layout ? &*current.layout
+                                                                               : nullptr);
+            if (!panel) return true;
+
+            bar->children[0] = std::move(*panel);
+            bar->refresh_parents(true);
+
+            if (auto result = bar->finalize(); !result)
+            {
+                std::println(stderr, "sleet: inspector tree failed: {}", result.error().what());
+                return false;
+            }
+
+            rebuild_node_index(current);
+            return true;
+        }
+
+
         /// Rebuilds the tree from the view function and measures it. State
         /// changes, control edits, resizes, and theme changes take this path.
         template <typename Measure>
@@ -5113,8 +5201,21 @@ namespace sleet
             // The id index stores views into node ids, so the tree must be in
             // its final location before it is built. Keeping one index per
             // tree makes lookups constant-time instead of walking the tree.
+            auto page = std::move(*next_tree);
+            if (m_inspector_enabled and m_context != nullptr)
+            {
+                auto wrapped
+                    = wrap_inspector(std::move(page), current.layout ? &*current.layout : nullptr);
+                if (auto result = wrapped.finalize(); !result)
+                {
+                    std::println(stderr, "sleet: widget tree failed: {}", result.error().what());
+                    return false;
+                }
+                page = std::move(wrapped);
+            }
+
             current.nodes.clear();
-            current.tree = std::move(*next_tree);
+            current.tree = std::move(page);
             rebuild_node_index(current);
 
             sync_controls(current, *current.tree);
@@ -5150,6 +5251,9 @@ namespace sleet
         auto reflow(session &current, const Measure &measure, float delta_seconds) -> bool
         {
             if (!current.tree) return true;
+
+            if (m_inspector_enabled and m_context != nullptr)
+                if (!refresh_inspector(current)) return false;
 
             auto next_layout
                 = calculate_layout(*current.tree, measure,
@@ -5306,6 +5410,12 @@ namespace sleet
                 {
                     m_redraw_requested = false;
                     mark_layout_dirty(current);
+                }
+
+                if (m_inspector_changed)
+                {
+                    m_inspector_changed = false;
+                    mark_view_dirty(current);
                 }
 
                 if (m_selection_requested)

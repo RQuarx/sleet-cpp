@@ -107,6 +107,157 @@ const boost::ut::suite layout_tests = []
         expect(eq(b->size.y, 10.F));
     };
 
+    "a bar docks its pane on the start or end edge"_test = []
+    {
+        auto start = bar({ .side         = bar_side::start,
+                           .pane_size    = 60.F,
+                           .divider_size = 4.F })[box() | id("pane"), box() | id("content")]
+                   | size(200.F, 100.F);
+
+        const auto  start_layout  = layout_of(start);
+        const auto *start_pane    = start_layout.find("pane");
+        const auto *start_content = start_layout.find("content");
+        expect(start_pane != nullptr);
+        expect(start_content != nullptr);
+        if (start_pane != nullptr and start_content != nullptr)
+        {
+            expect(eq(start_pane->position.x, 0.F));
+            expect(eq(start_pane->size.x, 60.F));
+            expect(eq(start_content->position.x, 64.F));
+            expect(eq(start_content->size.x, 136.F));
+            expect(eq(start_content->size.y, 100.F));
+        }
+
+        auto end = bar({ .side         = bar_side::end,
+                         .pane_size    = 60.F,
+                         .divider_size = 4.F })[box() | id("pane"), box() | id("content")]
+                 | size(200.F, 100.F);
+
+        const auto  end_layout  = layout_of(end);
+        const auto *end_pane    = end_layout.find("pane");
+        const auto *end_content = end_layout.find("content");
+        expect(end_pane != nullptr);
+        expect(end_content != nullptr);
+        if (end_pane != nullptr and end_content != nullptr)
+        {
+            expect(eq(end_content->position.x, 0.F));
+            expect(eq(end_content->size.x, 136.F));
+            expect(eq(end_pane->position.x, 140.F));
+            expect(eq(end_pane->size.x, 60.F));
+        }
+    };
+
+
+    "a vertical bar stacks its pane above or below the content"_test = []
+    {
+        auto tree = bar({ .orientation  = bar_orientation::vertical,
+                          .side         = bar_side::end,
+                          .pane_size    = 40.F,
+                          .divider_size = 4.F })[box() | id("pane"), box() | id("content")]
+                  | size(200.F, 100.F);
+
+        const auto  result  = layout_of(tree);
+        const auto *content = result.find("content");
+        const auto *pane    = result.find("pane");
+        expect(content != nullptr);
+        expect(pane != nullptr);
+        if (content != nullptr and pane != nullptr)
+        {
+            expect(eq(content->position.y, 0.F));
+            expect(eq(content->size.y, 56.F));
+            expect(eq(pane->position.y, 60.F));
+            expect(eq(pane->size.y, 40.F));
+            expect(eq(content->size.x, 200.F));
+            expect(eq(pane->size.x, 200.F));
+        }
+    };
+
+
+    "a collapsed bar keeps only the divider at its edge"_test = []
+    {
+        auto tree = bar({ .side         = bar_side::end,
+                          .pane_size    = 60.F,
+                          .divider_size = 4.F,
+                          .collapsed    = true })[box() | id("pane"), box() | id("content")]
+                  | size(200.F, 100.F);
+
+        const auto  result  = layout_of(tree);
+        const auto *content = result.find("content");
+        const auto *pane    = result.find("pane");
+        expect(content != nullptr);
+        expect(pane != nullptr);
+        if (content != nullptr and pane != nullptr)
+        {
+            expect(eq(content->position.x, 0.F));
+            expect(eq(content->size.x, 196.F));
+            expect(eq(pane->position.x, 200.F));
+            expect(eq(pane->size.x, 0.F));
+        }
+    };
+
+
+    "a fit bar spans its pane, divider, and content"_test = []
+    {
+        auto tree
+            = bar({ .side         = bar_side::end,
+                    .pane_size    = 60.F,
+                    .divider_size = 4.F })[box() | id("pane"), box() | id("content") | width(70.F)]
+            | width(sizing::fit());
+
+        const auto  result  = layout_of(tree, { 200.F, 100.F });
+        const auto *content = result.find("content");
+        const auto *pane    = result.find("pane");
+        expect(eq(result.root.size.x, 134.F));
+        expect(content != nullptr);
+        expect(pane != nullptr);
+        if (content != nullptr and pane != nullptr)
+        {
+            expect(eq(content->size.x, 70.F));
+            expect(eq(pane->position.x, 74.F));
+            expect(eq(pane->size.x, 60.F));
+        }
+    };
+
+
+    "bar dividers resolve to the gap between the panes"_test = []
+    {
+        auto tree = bar({ .side         = bar_side::end,
+                          .pane_size    = 60.F,
+                          .divider_size = 4.F })[box() | id("pane"), box() | id("content")]
+                  | size(200.F, 100.F);
+        expect(static_cast<bool>(tree.finalize()));
+
+        auto result = calculate_layout(tree.data_view(), measure, { 200.F, 100.F });
+        expect(static_cast<bool>(result));
+        if (!result) return;
+
+        const auto divider = bar_divider_rect(tree.data_view(), *result);
+        expect(divider.has_value());
+        if (divider)
+        {
+            expect(eq(divider->position.x, 136.F));
+            expect(eq(divider->position.y, 0.F));
+            expect(eq(divider->size.x, 4.F));
+            expect(eq(divider->size.y, 100.F));
+        }
+
+        auto collapsed = bar({ .side         = bar_side::end,
+                               .pane_size    = 60.F,
+                               .divider_size = 4.F,
+                               .collapsed    = true })[box() | id("pane"), box() | id("content")]
+                       | size(200.F, 100.F);
+        expect(static_cast<bool>(collapsed.finalize()));
+
+        auto collapsed_layout = calculate_layout(collapsed.data_view(), measure, { 200.F, 100.F });
+        expect(static_cast<bool>(collapsed_layout));
+        if (!collapsed_layout) return;
+
+        const auto collapsed_divider = bar_divider_rect(collapsed.data_view(), *collapsed_layout);
+        expect(collapsed_divider.has_value());
+        if (collapsed_divider) expect(eq(collapsed_divider->position.x, 196.F));
+    };
+
+
     "grow children share the remaining main-axis space"_test = []
     {
         auto tree = row()[box() | id("fixed") | width(50.F) | height(20.F),

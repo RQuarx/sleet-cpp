@@ -71,7 +71,7 @@ const boost::ut::suite render_tests = []
         const auto toast_bg     = theme.toast_bg.value();
         const auto selection_bg = theme.selection.value();
 
-        try
+        const auto run = [&]() -> void
         {
             auto context = sleet::render_context { renderer, std::move(theme) };
             context.set_viewport({ 64.F, 64.F });
@@ -88,7 +88,6 @@ const boost::ut::suite render_tests = []
             expect(static_cast<bool>(layout));
             if (!layout)
             {
-                cleanup(window, renderer);
                 return;
             }
 
@@ -872,12 +871,19 @@ const boost::ut::suite render_tests = []
 
                 context.set_inspector({});
             }
+        };
+
+        try
+        {
+            run();
         }
         catch (...)
         {
             expect(false) << "render_context threw";
         }
 
+        // The render context must be gone before TTF_Quit runs; its destructor
+        // closes fonts through SDL_ttf.
         cleanup(window, renderer);
     };
 };
@@ -928,7 +934,7 @@ const boost::ut::suite inspector_tree_tests = []
             return;
         }
 
-        try
+        const auto run = [&]() -> void
         {
             auto context = sleet::render_context { renderer, std::move(theme) };
             context.set_viewport({ 900.F, 600.F });
@@ -962,12 +968,35 @@ const boost::ut::suite inspector_tree_tests = []
             expect(static_cast<bool>(inspected_layout));
             if (!inspected_layout)
             {
-                cleanup(window, renderer);
                 return;
             }
 
             context.set_inspector({ .enabled = true, .hovered = widget_id { "inspect-target" } });
-            expect(static_cast<bool>(context.render(inspected, *inspected_layout)));
+
+            // Mirror the runtime: dock the page and the inspector panel in a
+            // horizontal bar, with the panel as the fixed pane on the right.
+            const auto render_docked = [&]() -> bool
+            {
+                auto panel = context.inspector_panel_node(inspected, &*inspected_layout);
+                if (!panel) return false;
+
+                auto docked = to_data(bar({ .orientation  = bar_orientation::horizontal,
+                                            .side         = bar_side::end,
+                                            .pane_size    = context.inspector_panel_width(),
+                                            .divider_size = 6.F }));
+                docked.id   = widget_id { "inspect-dock" };
+                docked.children.push_back(std::move(*panel));
+                docked.children.push_back(inspected);
+
+                if (!docked.finalize()) return false;
+
+                auto layout = calculate_layout(docked, measure, { 900.F, 600.F });
+                if (!layout) return false;
+
+                return static_cast<bool>(context.render(docked, *layout));
+            };
+
+            expect(render_docked());
 
             const auto panel     = context.inspector_panel_rect();
             const auto tree_rect = context.inspector_tree_rect();
@@ -975,7 +1004,6 @@ const boost::ut::suite inspector_tree_tests = []
             expect(tree_rect.has_value());
             if (!panel or !tree_rect)
             {
-                cleanup(window, renderer);
                 return;
             }
 
@@ -1001,7 +1029,7 @@ const boost::ut::suite inspector_tree_tests = []
             expect(context.inspector_selected().has_value());
             expect(context.inspector_selected() == widget_id { "inspect-target" });
 
-            expect(static_cast<bool>(context.render(inspected, *inspected_layout)));
+            expect(render_docked());
 
             auto *selected_pixels = SDL_RenderReadPixels(renderer, nullptr);
             expect(selected_pixels != nullptr);
@@ -1077,7 +1105,7 @@ const boost::ut::suite inspector_tree_tests = []
             expect(!context.inspector_wheel(5.F, 5.F, -1.F));
             expect(context.inspector_wheel(tree_rect->position.x + 40.F,
                                            tree_rect->position.y + 10.F, -1.F));
-            expect(static_cast<bool>(context.render(inspected, *inspected_layout)));
+            expect(render_docked());
 
             expect(context.inspector_pointer_down(tree_rect->position.x + 40.F,
                                                   tree_rect->position.y + 2.F));
@@ -1086,12 +1114,19 @@ const boost::ut::suite inspector_tree_tests = []
                                                 tree_rect->position.y + 2.F));
 
             context.set_inspector({});
+        };
+
+        try
+        {
+            run();
         }
         catch (...)
         {
             expect(false) << "render_context threw";
         }
 
+        // The render context must be gone before TTF_Quit runs; its destructor
+        // closes fonts through SDL_ttf.
         cleanup(window, renderer);
     };
 };

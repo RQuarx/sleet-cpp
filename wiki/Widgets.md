@@ -27,6 +27,7 @@ Built-in widgets are thin compositions of those primitives:
 | `radio_button(text, selected, action)` | Labeled radio button |
 | `slider(value, action)` | Horizontal slider with a normalized value |
 | `progress_bar(value, height)` | Horizontal progress indicator |
+| `bar(options)`, `bar(orientation, pane_size)` | Expandable two-pane container with a collapsible fixed pane |
 | `list_view()` | Scrollable, focus-grouped list surface |
 | `list_item(text, action, selected)` | Selectable list row |
 | `table_view()` | Scrollable table surface |
@@ -159,6 +160,29 @@ emit their row action. Use the selection event to react to row clicks; the row
 action is still available for keyboard activation and for identifying the
 clicked row in the event.
 
+### Bars
+
+A `bar` docks a fixed-size pane beside a content child. The first child is the
+pane and the second fills the remaining space; `bar_side::end` puts the pane on
+the right or bottom:
+
+```cpp
+auto dock = bar({ .orientation = bar_orientation::horizontal,
+                  .side        = bar_side::end,
+                  .pane_size   = 280.F,
+                  .divider_size = 6.F,
+                  .toggle_action = "toggle_dock" })[
+    column()[/* tools */], column()[/* page */]];
+```
+
+The divider gap is part of the layout, not an overlay. It can be clicked to
+collapse or expand the pane, which emits `toggle_action` as an `activate` event;
+leave the action empty to make the divider decorative. The pane keeps its
+footprint at zero size while collapsed, so the divider stays at the docked edge.
+`bar(orientation, pane_size)` is a shorthand for a bar on the start edge. Use
+the `bar_direction`, `bar_pane_side`, `bar_pane`, `bar_divider`,
+`bar_collapsed`, and `bar_toggle` modifiers when building a bar manually.
+
 ## Modifiers
 
 Modifiers are applied with `|`:
@@ -179,6 +203,9 @@ box()[label("Hello")]
 | `flex_basis(px)` | Starting main-axis size for growing or filling; zero divides space purely by weight |
 | `margin`, `padding` | `math::edge_insets` values |
 | `gap(px)` | Space between row/column children |
+| `bar_direction(orientation)`, `bar_pane_side(side)` | Bar split direction and fixed-pane edge |
+| `bar_pane(px)`, `bar_divider(px)` | Bar pane size and divider/gap thickness |
+| `bar_collapsed(bool)`, `bar_toggle("action")` | Collapse the pane or emit an action when the divider is clicked |
 | `halign`, `valign` | Child alignment inside a box |
 | `align_self(align)` | Override alignment for one child |
 | `justify_content` | Main-axis distribution in a row/column |

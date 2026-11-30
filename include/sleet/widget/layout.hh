@@ -65,6 +65,18 @@ namespace sleet::widget
     };
 
 
+    /// Resolves the clickable divider rectangle between a bar's fixed pane and
+    /// its content. The rectangle spans the gap on the main axis and the
+    /// children's shared cross-axis extent.
+    /// \param node The bar node.
+    /// \param layout The layout that contains the bar and its children.
+    /// \return The divider rectangle, or \c std::nullopt for non-bars, empty
+    /// gaps, or children without layout rectangles.
+    [[nodiscard]]
+    auto bar_divider_rect(const node_data &node, const layout_result &layout) noexcept
+        -> std::optional<math::rect>;
+
+
     /// Calculates the layout of the widget nodes.
     ///
     /// \param root The finalized root node.

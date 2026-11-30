@@ -40,7 +40,7 @@ namespace sleet
     };
 
 
-    /// Diagnostic overlay state for the built-in widget inspector.
+    /// Diagnostic state for the built-in widget inspector.
     struct inspector_state
     {
         bool enabled = false;
@@ -108,6 +108,9 @@ namespace sleet
                            widget::text_wrap_mode   wrap = widget::text_wrap_mode::wrap)
             -> kei::result<std::vector<text_line>>;
 
+        /// Draws a laid-out widget tree. When the inspector is enabled, the
+        /// tree must include the panel returned by \c inspector_panel_node();
+        /// this method only paints outlines and the panel that was laid out.
         [[nodiscard]]
         auto render(const widget::node_data &root, const widget::layout_result &layout)
             -> kei::result<>;
@@ -137,8 +140,8 @@ namespace sleet
         /// Sets the transient notifications painted above everything else.
         void set_toasts(std::vector<toast_message> toasts);
 
-        /// Enables or disables the widget inspector overlay.
-        /// \param state The overlay state, including the hovered widget.
+        /// Enables or disables the widget inspector sidebar.
+        /// \param state The inspector state, including the hovered widget.
         void set_inspector(inspector_state state) noexcept;
 
         /// Returns the node pinned in the inspector tree, if any.
@@ -156,6 +159,23 @@ namespace sleet
         /// Returns the scrollable tree rectangle from the last frame.
         [[nodiscard]]
         auto inspector_tree_rect() const noexcept -> std::optional<math::rect>;
+
+        /// Returns the docked width the inspector requests, or zero when the
+        /// viewport is too small to host it.
+        [[nodiscard]]
+        auto inspector_panel_width() const noexcept -> float;
+
+        /// Builds the inspector panel as a normal widget subtree. The caller
+        /// docks it beside the page, typically inside a \c bar.
+        /// \param page_root The finalized page tree to inspect.
+        /// \param previous_layout The previous frame's layout, used for the
+        /// rectangle details. May be null on the first frame.
+        /// \return The panel subtree, or \c std::nullopt when the inspector is
+        /// disabled or the viewport is too small.
+        [[nodiscard]]
+        auto inspector_panel_node(const widget::node_data     &page_root,
+                                  const widget::layout_result *previous_layout = nullptr)
+            -> std::optional<widget::node_data>;
 
         /// Returns whether a point is inside the inspector panel.
         [[nodiscard]]

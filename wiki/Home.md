@@ -16,6 +16,8 @@ renderer, and event loop.
 - Widget trees are ordinary values. Modifiers compose with `operator|`.
 - Flexbox-style layout with `fit`, `grow`, `fill`, and `fixed` sizing, plus
   margins, padding, gaps, alignment, justification, and per-child flex weights.
+- Dockable `bar` containers split a fixed pane and a content area, with a
+  clickable divider that collapses and expands the pane.
 - Floating overlays (`floating_box`, `anchor_at`, `placement`, `z_index`),
   clipping, wheel-scrollable viewports with proportional scrollbars, smooth
   wheel easing, and focus-reveal scrolling.

@@ -62,6 +62,21 @@ available for compatibility; it treats `wrap_anywhere` as ordinary wrapping.
   the cross axis. `justify_content` supports `start`, `center`, `end`, and
   `between`.
 
+## Bars
+
+A `bar` is a row or column with two children: the first is the fixed pane and
+the second fills the remaining main-axis space. `bar_direction` selects the
+split axis and `bar_pane_side` selects whether the pane is on the start or end
+edge. The pane size is fixed in logical pixels; the divider gap between the two
+children comes from `bar_divider`, which also writes `gap`.
+
+Collapsing a bar sets the pane's main-axis size to zero but leaves the divider
+in flow at the docked edge, so the content expands and the divider remains
+clickable. The divider rectangle resolved by `bar_divider_rect` spans that gap
+and covers the shared cross-axis extent. Bars participate in intrinsic
+measurement like other stacks: a fit bar spans its pane, divider, and content,
+while a fill bar gives the content whatever the pane and divider leave.
+
 ## Identity
 
 `finalize()` assigns stable ids to nodes without an explicit id. A generated id

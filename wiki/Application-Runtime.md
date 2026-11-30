@@ -134,10 +134,13 @@ synthesized mouse events for touch are ignored to avoid firing twice.
 ### Inspector
 
 Debug builds start with an interactive inspector sidebar. Every visible widget
-gets a depth-colored outline. The panel on the right lists the widget hierarchy
-and details for the selected node: kind, control, id, rectangle, depth, parent,
-flags, action, text, and source location. Details follow the pinned node first,
-then the node hovered in the page, then the row hovered in the tree.
+gets a depth-colored outline. The panel is docked through a `bar`, so the page
+lays out in the remaining width instead of being covered. It lists the widget
+hierarchy and details for the selected node: kind, control, id, rectangle,
+depth, parent, flags, action, text, and source location. Details follow the
+pinned node first, then the node hovered in the page, then the row hovered in
+the tree. Click the divider to collapse the panel to the right edge; click the
+remaining handle to expand it again.
 
 Tree rows use a browser-devtools-style monospace tag with syntax colors: the
 semantic control (or primitive kind), explicit id, text or placeholder and

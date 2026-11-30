@@ -89,6 +89,20 @@ auto sleet::widget::floating_box(anchor_point at, int stacking, std::source_loca
 { return floating_node { origin, at, stacking }; }
 auto sleet::widget::column(std::source_location origin) -> column_node { return { origin }; }
 auto sleet::widget::row(std::source_location origin) -> row_node { return { origin }; }
+auto sleet::widget::bar(bar_options options, std::source_location origin) -> bar_node
+{
+    return bar_node { origin } | bar_direction(options.orientation) | bar_pane_side(options.side)
+         | bar_pane(options.pane_size) | bar_divider(options.divider_size)
+         | bar_collapsed(options.collapsed) | bar_toggle(std::move(options.toggle_action))
+         | width(sizing::fill()) | height(sizing::fill());
+}
+
+
+auto sleet::widget::bar(bar_orientation orientation, float pane_size, std::source_location origin)
+    -> bar_node
+{ return bar({ .orientation = orientation, .pane_size = pane_size }, origin); }
+
+
 auto sleet::widget::label(std::string text, std::source_location origin) -> label_node
 { return label_node { std::move(text), origin }; }
 

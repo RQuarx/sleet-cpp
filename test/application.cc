@@ -3284,10 +3284,10 @@ const boost::ut::suite inspector_input_tests = []
                         break;
                     case 3: push_text("a"); break;
                     case 4:
-                        // This point is inside both the panel tree and the
-                        // button underneath it.
-                        push_mouse(true, 700.F, 70.F);
-                        push_mouse(false, 700.F, 70.F);
+                        // The docked panel starts after the page. Click the
+                        // first row so Down advances to the name field.
+                        push_mouse(true, 700.F, 55.F);
+                        push_mouse(false, 700.F, 55.F);
                         break;
                     case 5:
                         expect(instance.inspector_selected().has_value());
@@ -3298,8 +3298,10 @@ const boost::ut::suite inspector_input_tests = []
                         expect(instance.inspector_selected() == widget_id { "name" });
                         push_key(SDLK_ESCAPE);
                         push_key(SDLK_F12);
-                        push_mouse(true, 700.F, 70.F);
-                        push_mouse(false, 700.F, 70.F);
+                        // The docked layout is still active while this frame's
+                        // events drain, so stay inside the shrunken page.
+                        push_mouse(true, 400.F, 70.F);
+                        push_mouse(false, 400.F, 70.F);
                         break;
                     case 7:
                         expect(!instance.inspector_enabled());
@@ -3319,6 +3321,173 @@ const boost::ut::suite inspector_input_tests = []
         expect(eq(instance.run(), 0));
         expect(eq(observed.name, std::string { "ac" }));
         expect(eq(observed.activations, 1));
+    };
+
+
+    "a bar divider toggles its pane and emits the toggle action"_test = []
+    {
+        using namespace sleet::widget;
+
+        struct state
+        {
+        };
+
+        struct message
+        {
+        };
+
+        using app = sleet::application<state, message>;
+
+        auto frame   = 0;
+        auto toggles = 0;
+
+        auto instance = app { "sleet-bar-toggle-test", 900, 600 };
+        instance
+            .on_boot([]() -> kei::result<std::pair<state, message>>
+                     { return std::pair { state {}, message {} }; })
+            .on_update([](state &, const message &) -> kei::result<> { return {}; })
+            .on_view(
+                [](const state &)
+                {
+                    return bar({ .side          = bar_side::end,
+                                 .pane_size     = 280.F,
+                                 .divider_size  = 6.F,
+                                 .toggle_action = "dock" })
+                               [box() | id("bar-pane"), box() | id("bar-content")]
+                         | size(sizing::fill());
+                })
+            .on_event(
+                [&](const sleet::event &input) -> std::optional<message>
+                {
+                    if (input.type == sleet::event::kind::activate and input.action == "dock")
+                        toggles++;
+                    return std::nullopt;
+                })
+            .on_subscription(
+                [&]() -> std::optional<message>
+                {
+                    switch (++frame)
+                    {
+                    case 1: break;
+                    case 2:
+                        // Collapse through the divider at the pane edge.
+                        push_mouse(true, 617.F, 300.F);
+                        push_mouse(false, 617.F, 300.F);
+                        break;
+                    case 3:
+                        // The collapsed handle stays at the right edge.
+                        push_mouse(true, 897.F, 300.F);
+                        push_mouse(false, 897.F, 300.F);
+                        break;
+                    case 4:
+                        expect(eq(toggles, 2));
+                        push_quit();
+                        break;
+                    default: break;
+                    }
+                    return std::nullopt;
+                });
+
+        instance.set_inspector_enabled(false);
+
+        expect(eq(instance.run(), 0));
+        expect(eq(toggles, 2));
+    };
+
+
+    "clicking the inspector divider collapses and expands the docked panel"_test = []
+    {
+        using namespace sleet::widget;
+
+        auto theme = theme::default_dark();
+        if (!has_body_font(theme)) return;
+
+        struct state
+        { int activations = 0; };
+
+        struct message
+        { std::string action; };
+
+        using app = sleet::application<state, message>;
+
+        auto observed      = state {};
+        auto frame         = 0;
+        auto toggle_events = 0;
+
+        auto instance = app { "sleet-inspector-collapse-test", 900, 600, std::move(theme) };
+        instance
+            .on_boot([]() -> kei::result<std::pair<state, message>>
+                     { return std::pair { state {}, message {} }; })
+            .on_update(
+                [](state &current, const message &value) -> kei::result<>
+                {
+                    if (value.action == "under") current.activations++;
+                    return {};
+                })
+            .on_view(
+                [&observed](const state &current)
+                {
+                    observed = current;
+                    return column()[button("Under", "under") | id("under") | width(sizing::fill())
+                                    | height(60.F)]
+                         | size(sizing::fill());
+                })
+            .on_event(
+                [&](const sleet::event &input) -> std::optional<message>
+                {
+                    if (input.action == "sleet.inspector.toggle") toggle_events++;
+                    if ((input.type == sleet::event::kind::activate
+                         or input.type == sleet::event::kind::mouse_up)
+                        and input.action == "under")
+                        return message { "under" };
+                    return std::nullopt;
+                })
+            .on_subscription(
+                [&]() -> std::optional<message>
+                {
+                    switch (++frame)
+                    {
+                    case 1: break;
+                    case 2:
+                        // The divider sits between the 480px page and the
+                        // docked panel.
+                        push_mouse(true, 483.F, 300.F);
+                        push_mouse(false, 483.F, 300.F);
+                        break;
+                    case 3:
+                        // Once collapsed the page fills the window, so the
+                        // button is reachable at x=700.
+                        push_mouse(true, 700.F, 30.F);
+                        push_mouse(false, 700.F, 30.F);
+                        break;
+                    case 4:
+                        // The collapsed handle stays at the right edge.
+                        push_mouse(true, 897.F, 300.F);
+                        push_mouse(false, 897.F, 300.F);
+                        break;
+                    case 5:
+                        // The expanded panel covers x=700 again, so this click
+                        // must not reach the page button underneath.
+                        push_mouse(true, 700.F, 30.F);
+                        push_mouse(false, 700.F, 30.F);
+                        break;
+                    case 6:
+                        expect(instance.inspector_enabled());
+                        expect(eq(observed.activations, 1));
+                        expect(eq(toggle_events, 0));
+                        push_quit();
+                        break;
+                    default: break;
+                    }
+                    return std::nullopt;
+                });
+
+        instance.set_inspector_enabled();
+        expect(instance.inspector_enabled());
+
+        expect(eq(instance.run(), 0));
+        expect(eq(observed.activations, 1));
+        expect(eq(toggle_events, 0));
     };
 };
 

@@ -36,6 +36,7 @@ namespace sleet::widget
         row,
         column,
         text,
+        bar,
     };
 
 
@@ -48,10 +49,28 @@ namespace sleet::widget
         case node_kind::row:    return "row";
         case node_kind::column: return "column";
         case node_kind::text:   return "text";
+        case node_kind::bar:    return "bar";
         }
 
         std::unreachable();
     }
+
+
+    /// The direction two panes are arranged in a \c bar. Horizontal places the
+    /// pane beside the content; vertical places it above or below.
+    enum class bar_orientation : std::uint8_t
+    {
+        horizontal,
+        vertical,
+    };
+
+
+    /// Which edge of a \c bar holds the fixed pane.
+    enum class bar_side : std::uint8_t
+    {
+        start,
+        end,
+    };
 
 
     /// The edge or corner of a parent's content box that a floating node is
@@ -210,6 +229,30 @@ namespace sleet::widget
         /// Fills the parent's content box. Used by full-window overlays.
         bool backdrop = false;
 
+        /// Marks this node as a two-pane bar. The first child is the fixed
+        /// pane and the next child fills the remaining space. A bar lays its
+        /// children out like a row or column, selected by \c bar_vertical.
+        bool bar_vertical = false;
+
+        /// The edge that holds the fixed pane. \c bar_side::end puts the pane
+        /// after the content in layout order.
+        bar_side bar_pane_side = bar_side::start;
+
+        /// Main-axis size of the fixed pane in logical pixels.
+        float bar_pane_size = 280.F;
+
+        /// Width of the divider between the pane and the content. The bar
+        /// factory also stores this value in \c gap.
+        float bar_divider_size = 6.F;
+
+        /// Hides the fixed pane while leaving the content in flow. The
+        /// divider remains at the pane edge so the bar can be expanded.
+        bool bar_collapsed = false;
+
+        /// The action emitted when the divider is clicked. An empty action
+        /// makes the divider decorative.
+        std::string bar_toggle_action;
+
         /// Limits Tab traversal to this subtree while focus is inside it.
         bool focus_scope = false;
 
@@ -283,9 +326,14 @@ namespace sleet::widget
 
 
         [[nodiscard]] auto is_box() const noexcept -> bool { return kind == node_kind::box; }
-        [[nodiscard]] auto is_row() const noexcept -> bool { return kind == node_kind::row; }
-        [[nodiscard]] auto is_column() const noexcept -> bool { return kind == node_kind::column; }
+        [[nodiscard]]
+        auto is_row() const noexcept -> bool
+        { return kind == node_kind::row or (kind == node_kind::bar and !bar_vertical); }
+        [[nodiscard]]
+        auto is_column() const noexcept -> bool
+        { return kind == node_kind::column or (kind == node_kind::bar and bar_vertical); }
         [[nodiscard]] auto is_text() const noexcept -> bool { return kind == node_kind::text; }
+        [[nodiscard]] auto is_bar() const noexcept -> bool { return kind == node_kind::bar; }
         [[nodiscard]] auto is_floating() const noexcept -> bool { return floating; }
         [[nodiscard]] auto is_disabled() const noexcept -> bool { return disabled; }
 

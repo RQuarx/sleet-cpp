@@ -41,6 +41,65 @@ namespace sleet::widget
     }
 
 
+    /// Selects whether a \c bar arranges its pane beside or above the content.
+    [[nodiscard]]
+    inline auto bar_direction(bar_orientation value)
+    {
+        return _impl::make_modifier([value](node_data &data)
+                                    { data.bar_vertical = value == bar_orientation::vertical; });
+    }
+
+
+    /// Selects the edge that holds a \c bar's fixed pane.
+    [[nodiscard]]
+    inline auto bar_pane_side(bar_side value)
+    {
+        return _impl::make_modifier([value](node_data &data) { data.bar_pane_side = value; });
+    }
+
+
+    /// Sets the main-axis size of a \c bar's fixed pane.
+    [[nodiscard]]
+    inline auto bar_pane(float size)
+    {
+        return _impl::make_modifier(
+            [size](node_data &data)
+            { data.bar_pane_size = std::isfinite(size) ? std::max(0.F, size) : 0.F; });
+    }
+
+
+    /// Sets the gap between a \c bar's pane and content. The gap is also the
+    /// divider's clickable thickness.
+    [[nodiscard]]
+    inline auto bar_divider(float size)
+    {
+        return _impl::make_modifier(
+            [size](node_data &data)
+            {
+                const auto value      = std::isfinite(size) ? std::max(0.F, size) : 0.F;
+                data.bar_divider_size = value;
+                data.gap              = value;
+            });
+    }
+
+
+    /// Hides a \c bar's pane while keeping the content and divider available.
+    [[nodiscard]]
+    inline auto bar_collapsed(bool value = true)
+    {
+        return _impl::make_modifier([value](node_data &data) { data.bar_collapsed = value; });
+    }
+
+
+    /// Emits \p action when the \c bar divider is clicked.
+    [[nodiscard]]
+    inline auto bar_toggle(std::string action)
+    {
+        return _impl::make_modifier([action = std::move(action)](node_data &data)
+                                    { data.bar_toggle_action = std::move(action); });
+    }
+
+
     [[nodiscard]]
     inline auto halign(align value)
     {

@@ -109,6 +109,12 @@ namespace
         self.placeholder        = std::forward<Other>(other).placeholder;
         self.tooltip_text       = std::forward<Other>(other).tooltip_text;
         self.backdrop           = std::forward<Other>(other).backdrop;
+        self.bar_vertical       = std::forward<Other>(other).bar_vertical;
+        self.bar_pane_side      = std::forward<Other>(other).bar_pane_side;
+        self.bar_pane_size      = std::forward<Other>(other).bar_pane_size;
+        self.bar_divider_size   = std::forward<Other>(other).bar_divider_size;
+        self.bar_collapsed      = std::forward<Other>(other).bar_collapsed;
+        self.bar_toggle_action  = std::forward<Other>(other).bar_toggle_action;
         self.focus_scope        = std::forward<Other>(other).focus_scope;
         self.focus_group        = std::forward<Other>(other).focus_group;
         self.modal              = std::forward<Other>(other).modal;

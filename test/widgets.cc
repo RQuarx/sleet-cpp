@@ -85,6 +85,39 @@ const boost::ut::suite widget_tests = []
         expect(eq(adjusted_data.z_index, 7));
     };
 
+    "bars expose pane orientation, edge, and collapse state"_test = []
+    {
+        auto widget = bar({ .orientation   = bar_orientation::vertical,
+                            .side          = bar_side::end,
+                            .pane_size     = 120.F,
+                            .divider_size  = 5.F,
+                            .collapsed     = true,
+                            .toggle_action = "toggle" });
+
+        const auto &data = widget.data_view();
+        expect(data.is_bar());
+        expect(data.is_column());
+        expect(!data.is_row());
+        expect(data.bar_vertical);
+        expect(data.bar_pane_side == bar_side::end);
+        expect(eq(data.bar_pane_size, 120.F));
+        expect(eq(data.bar_divider_size, 5.F));
+        expect(eq(data.gap, 5.F));
+        expect(data.bar_collapsed);
+        expect(eq(data.bar_toggle_action, std::string { "toggle" }));
+        expect(data.size.x.is_fill());
+        expect(data.size.y.is_fill());
+
+        auto        horizontal      = bar(bar_orientation::horizontal, 90.F);
+        const auto &horizontal_data = horizontal.data_view();
+        expect(horizontal_data.is_row());
+        expect(!horizontal_data.is_column());
+        expect(eq(horizontal_data.bar_pane_size, 90.F));
+        expect(horizontal_data.bar_pane_side == bar_side::start);
+        expect(!horizontal_data.bar_collapsed);
+    };
+
+
     "combo boxes contain a header and a floating popup"_test = []
     {
         auto        widget = combo_box("Green", { "Red", "Green", "Blue" }, "color", "Pick one");

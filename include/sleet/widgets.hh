@@ -31,6 +31,21 @@ namespace sleet::widget
     using table_cell_node = node<node_kind::box>;
     using tree_view_node  = node<node_kind::column>;
     using tree_item_node  = node<node_kind::box>;
+    using bar_node        = node<node_kind::bar>;
+
+
+    /// Configuration for a \c bar container. The first child is the fixed
+    /// pane and the second fills the remaining space. Set \c side to
+    /// \c bar_side::end to dock the pane on the right or bottom.
+    struct bar_options
+    {
+        bar_orientation orientation  = bar_orientation::horizontal;
+        bar_side        side         = bar_side::start;
+        float           pane_size    = 280.F;
+        float           divider_size = 6.F;
+        bool            collapsed    = false;
+        std::string     toggle_action;
+    };
 
 
     /// The initial state of a tree row.
@@ -91,6 +106,22 @@ namespace sleet::widget
 
     [[nodiscard]]
     auto column(std::source_location origin = std::source_location::current()) -> column_node;
+
+    /// An expandable two-pane container. The first child is the fixed pane and
+    /// the second fills the remaining space. A divider separates them and can
+    /// emit \c bar_options::toggle_action when clicked.
+    /// \param options Orientation, pane edge, size, collapse state, and toggle action.
+    /// \param origin The source location used for diagnostics.
+    /// \return The bar container widget.
+    [[nodiscard]]
+    auto bar(bar_options          options = {},
+             std::source_location origin  = std::source_location::current()) -> bar_node;
+
+    /// Creates a horizontal bar with \p pane_size on the left.
+    [[nodiscard]]
+    auto bar(bar_orientation      orientation,
+             float                pane_size = 280.F,
+             std::source_location origin    = std::source_location::current()) -> bar_node;
 
     [[nodiscard]]
     auto label(std::string text = {}, std::source_location origin = std::source_location::current())

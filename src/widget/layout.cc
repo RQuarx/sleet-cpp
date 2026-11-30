@@ -81,6 +81,26 @@ namespace
     constexpr auto in_flow(const node_data &node) noexcept -> bool
     { return node.visible and !node.floating; }
 
+
+    /// The divider thickness of a bar, in logical pixels.
+    [[nodiscard]]
+    auto bar_divider_size(const node_data &node) noexcept -> float
+    {
+        if (!node.is_bar()) return 0.F;
+        return std::max(0.F, node.bar_divider_size > 0.F ? node.bar_divider_size : node.gap);
+    }
+
+
+    /// The main-axis size a bar reserves for its fixed pane. A collapsed pane
+    /// keeps a zero-size footprint so the divider stays at the docked edge.
+    [[nodiscard]]
+    auto bar_pane_size(const node_data &node) noexcept -> float
+    {
+        if (!node.is_bar() or node.bar_collapsed) return 0.F;
+        return std::max(0.F, node.bar_pane_size);
+    }
+
+
     [[nodiscard]]
     auto align_offset(align alignment, float free_space) noexcept -> float
     {
@@ -226,6 +246,40 @@ namespace
             return {};
         }
 
+        if (node.is_bar() and node.children.size() >= 2)
+        {
+            const auto main_axis  = node.bar_vertical ? axis::height : axis::width;
+            const auto cross_axis = other(main_axis);
+
+            const auto  pane_main = bar_pane_size(node);
+            const auto  divider   = bar_divider_size(node);
+            const auto &pane      = node.children[0];
+            const auto &content   = node.children[1];
+
+            float main = padding_axis(node.padding, main_axis);
+            if (in_flow(pane)) main += pane_main + margin_axis(pane.margin, main_axis);
+            if (in_flow(content))
+                main += result.children[1].intrinsic[static_cast<std::size_t>(main_axis)]
+                      + margin_axis(content.margin, main_axis);
+            if (in_flow(pane) and in_flow(content)) main += divider;
+
+            float cross = padding_axis(node.padding, cross_axis);
+            if (in_flow(pane))
+                cross = std::max(
+                    cross, padding_axis(node.padding, cross_axis)
+                               + result.children[0].intrinsic[static_cast<std::size_t>(cross_axis)]
+                               + margin_axis(pane.margin, cross_axis));
+            if (in_flow(content))
+                cross = std::max(
+                    cross, padding_axis(node.padding, cross_axis)
+                               + result.children[1].intrinsic[static_cast<std::size_t>(cross_axis)]
+                               + margin_axis(content.margin, cross_axis));
+
+            result.intrinsic[static_cast<std::size_t>(main_axis)]  = clamp0(main);
+            result.intrinsic[static_cast<std::size_t>(cross_axis)] = clamp0(cross);
+            return {};
+        }
+
         for (const auto a : { axis::width, axis::height })
         {
             float content = 0.F;
@@ -310,6 +364,7 @@ namespace
               m_content_size { content_size }, m_measure { measure },
               m_main { node.is_row() ? axis::width : axis::height }, m_cross { other(m_main) },
               m_count { node.children.size() },
+              m_is_bar { node.is_bar() and node.children.size() >= 2 },
               m_main_fit { node.size[static_cast<std::size_t>(m_main)].is_fit()
                            and !node.backdrop },
               m_cross_fit { node.size[static_cast<std::size_t>(m_cross)].is_fit()
@@ -340,6 +395,7 @@ namespace
         axis                 m_main;
         axis                 m_cross;
         std::size_t          m_count;
+        bool                 m_is_bar;
         bool                 m_main_fit;
         bool                 m_cross_fit;
         std::size_t          m_visible_count = 0;
@@ -348,10 +404,46 @@ namespace
         std::vector<float>   m_weights;
 
 
+        /// Bars place their fixed pane first or last depending on the docked
+        /// edge. Everything else keeps declaration order.
+        [[nodiscard]]
+        auto child_order() const -> std::vector<std::size_t>
+        {
+            auto order = std::vector<std::size_t> {};
+            order.reserve(m_count);
+
+            if (m_is_bar)
+            {
+                if (m_node.bar_pane_side == sleet::widget::bar_side::end)
+                {
+                    order.push_back(1);
+                    order.push_back(0);
+                }
+                else
+                {
+                    order.push_back(0);
+                    order.push_back(1);
+                }
+
+                for (std::size_t i = 2; i < m_count; i++) order.push_back(i);
+                return order;
+            }
+
+            for (std::size_t i = 0; i < m_count; i++) order.push_back(i);
+            return order;
+        }
+
+
         void collect_sizes()
         {
             m_sizes.resize(m_count);
             m_weights.assign(m_count, 0.F);
+
+            if (m_is_bar)
+            {
+                collect_bar_sizes();
+                return;
+            }
 
             for (std::size_t i = 0; i < m_count; i++)
             {
@@ -382,6 +474,60 @@ namespace
             m_gap_total = m_visible_count > 1
                             ? std::max(0.F, m_node.gap) * static_cast<float>(m_visible_count - 1)
                             : 0.F;
+        }
+
+
+        /// The bar reserves its pane size on the main axis and gives the rest
+        /// to the content child. Both children fill the cross axis unless they
+        /// ask for a fixed size.
+        void collect_bar_sizes()
+        {
+            const auto &pane    = m_node.children[0];
+            const auto &content = m_node.children[1];
+
+            m_sizes[0] = m_result.children[0].intrinsic;
+            m_sizes[1] = m_result.children[1].intrinsic;
+
+            if (in_flow(pane)) m_visible_count++;
+            if (in_flow(content)) m_visible_count++;
+
+            const auto available = clamp0(size_axis(m_content_size, m_main));
+
+            auto pane_main = bar_pane_size(m_node);
+            if (!in_flow(pane)) pane_main = 0.F;
+
+            auto content_main = 0.F;
+            if (m_main_fit)
+            {
+                // A fit bar spans the pane, the divider, and the content's
+                // intrinsic main-axis size. The available space only caps a
+                // fill bar, where the content takes what the pane leaves.
+                if (in_flow(content))
+                    content_main = clamp0(m_sizes[1][static_cast<std::size_t>(m_main)]);
+            }
+            else
+            {
+                pane_main    = std::min(pane_main, available);
+                content_main = clamp0(available - pane_main);
+                if (in_flow(pane) and in_flow(content))
+                    content_main = clamp0(content_main - bar_divider_size(m_node));
+            }
+
+            m_sizes[0][static_cast<std::size_t>(m_main)] = pane_main;
+            m_sizes[1][static_cast<std::size_t>(m_main)] = content_main;
+
+            for (const auto i : { std::size_t { 0 }, std::size_t { 1 } })
+            {
+                const auto &child      = m_node.children[i];
+                const auto  cross_size = child.size[static_cast<std::size_t>(m_cross)];
+                if (cross_size.is_fixed())
+                    m_sizes[i][static_cast<std::size_t>(m_cross)] = cross_size.get_fixed_size();
+                else if (!m_cross_fit)
+                    m_sizes[i][static_cast<std::size_t>(m_cross)] = clamp0(
+                        size_axis(m_content_size, m_cross) - margin_axis(child.margin, m_cross));
+            }
+
+            m_gap_total = in_flow(pane) and in_flow(content) ? bar_divider_size(m_node) : 0.F;
         }
 
 
@@ -422,7 +568,7 @@ namespace
 
         void distribute_main_space()
         {
-            if (m_main_fit) return;
+            if (m_main_fit or m_is_bar) return;
 
             const auto free_space = size_axis(m_content_size, m_main) - occupied();
 
@@ -500,6 +646,8 @@ namespace
         [[nodiscard]]
         auto justify_offsets(float occupied_size) const noexcept -> std::pair<float, float>
         {
+            if (m_is_bar) return { 0.F, 0.F };
+
             const auto free_space
                 = m_main_fit ? 0.F : size_axis(m_content_size, m_main) - occupied_size;
 
@@ -555,7 +703,7 @@ namespace
             const auto [offset, extra_gap] = justify_offsets(occupied_size);
             float cursor                   = size_axis(m_content_position, m_main) + offset;
 
-            for (std::size_t i = 0; i < m_count; i++)
+            for (const auto i : child_order())
             {
                 const auto &child = m_node.children[i];
                 if (!in_flow(child)) continue;
@@ -571,7 +719,8 @@ namespace
                     return res;
 
                 cursor += leading_margin(child.margin, m_main) + size_axis(size, m_main)
-                        + trailing_margin(child.margin, m_main) + std::max(0.F, m_node.gap)
+                        + trailing_margin(child.margin, m_main)
+                        + (m_is_bar ? bar_divider_size(m_node) : std::max(0.F, m_node.gap))
                         + extra_gap;
             }
 
@@ -926,6 +1075,54 @@ namespace
 
         return {};
     }
+}
+
+
+auto sleet::widget::bar_divider_rect(const node_data &node, const layout_result &layout) noexcept
+    -> std::optional<rect>
+{
+    if (!node.is_bar() or node.children.size() < 2) return std::nullopt;
+
+    const auto thickness = bar_divider_size(node);
+    if (thickness <= 0.F) return std::nullopt;
+
+    const auto *pane    = layout.find(node.children[0].id);
+    const auto *content = layout.find(node.children[1].id);
+    if (pane == nullptr or content == nullptr) return std::nullopt;
+
+    const auto vertical = node.bar_vertical;
+
+    const auto pane_near    = vertical ? pane->bottom() : pane->right();
+    const auto pane_far     = vertical ? pane->position.y : pane->position.x;
+    const auto content_near = vertical ? content->bottom() : content->right();
+    const auto content_far  = vertical ? content->position.y : content->position.x;
+
+    auto near = 0.F;
+    auto far  = 0.F;
+
+    if (node.bar_pane_side == bar_side::start)
+    {
+        near = pane_near;
+        far  = content_far;
+    }
+    else
+    {
+        near = content_near;
+        far  = pane_far;
+    }
+
+    if (far <= near) return std::nullopt;
+
+    const auto cross_begin = vertical ? std::min(pane->position.x, content->position.x)
+                                      : std::min(pane->position.y, content->position.y);
+    const auto cross_end   = vertical ? std::max(pane->right(), content->right())
+                                      : std::max(pane->bottom(), content->bottom());
+
+    if (cross_end <= cross_begin) return std::nullopt;
+
+    if (vertical) return rect { cross_begin, near, cross_end - cross_begin, far - near };
+
+    return rect { near, cross_begin, far - near, cross_end - cross_begin };
 }
 
 
