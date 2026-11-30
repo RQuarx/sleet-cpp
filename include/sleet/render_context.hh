@@ -43,6 +43,7 @@ namespace sleet
     /// Diagnostic state for the built-in widget inspector.
     struct inspector_state
     {
+        /// Whether the panel and page overlays are active for this frame.
         bool enabled = false;
 
         /// The widget under the pointer, or \c std::nullopt when the pointer is

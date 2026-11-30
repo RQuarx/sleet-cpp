@@ -18,9 +18,10 @@ touch mapping, runtime window helpers, screenshots, inspector toggling, and
 inspector input capture through the real event loop. Rendering and application
 tests are skipped automatically when no system font or renderer is available.
 
-Tests run with `SLEET_INSPECTOR=0` so the debug-build sidebar does not shrink
+Tests run with `SLEET_INSPECTOR=0` so the debug-build inspector does not shrink
 the page layout that rendering assertions inspect. The inspector has explicit
-rendering, navigation, collapse, and input-capture tests of its own.
+rendering, hover, navigation, collapse, state, and input-capture tests of its
+own.
 
 The all-widgets example (`example.cc`) is a manual visual test: launch it and
 exercise every control. For a headless smoke test:

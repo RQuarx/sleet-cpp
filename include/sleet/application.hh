@@ -49,9 +49,11 @@
 
 /// Whether the built-in inspector is available without an explicit opt-in.
 /// Debug builds enable it; release builds leave it off until the application
-/// calls \c set_inspector_enabled. Define this to 0 or 1 before including the
-/// header to override the default. Set the \c SLEET_INSPECTOR environment
-/// variable to \c 0 at runtime to start with the inspector hidden.
+/// calls \c set_inspector_enabled. Being enabled does not show the sidebar:
+/// call \c set_inspector_shown, press F12, or call \c toggle_inspector to
+/// dock it. Define this to 0 or 1 before including the header to override the
+/// default. Set the \c SLEET_INSPECTOR environment variable to \c 0 at
+/// runtime to start with the inspector disabled.
 #if !defined(SLEET_ENABLE_INSPECTOR)
 #    if defined(NDEBUG)
 #        define SLEET_ENABLE_INSPECTOR 0
@@ -584,6 +586,7 @@ namespace sleet
             {
                 const auto value    = std::string_view { inspector };
                 m_inspector_enabled = value != "0" and value != "false" and value != "off";
+                m_inspector_shown   = false;
             }
         }
 
@@ -947,32 +950,72 @@ namespace sleet
         }
 
 
-        /// Shows or hides the built-in widget inspector. Debug builds start
-        /// with it enabled; the \c SLEET_INSPECTOR environment variable can
-        /// override that default. Press F12 or Ctrl/Cmd+Shift+I to toggle it.
+        /// Enables or disables the built-in widget inspector. Debug builds
+        /// start enabled and release builds start disabled; the
+        /// \c SLEET_INSPECTOR environment variable overrides that default.
+        /// Enabling the inspector does not show it; use
+        /// \c set_inspector_shown, \c toggle_inspector, F12, or
+        /// Ctrl/Cmd+Shift+I. Disabling it also hides the sidebar.
         void set_inspector_enabled(bool value = true) noexcept
         {
             if (m_inspector_enabled == value) return;
-            m_inspector_enabled = value;
-            m_redraw_requested  = true;
-            m_inspector_changed = true;
 
-            if (!value and m_context != nullptr)
-            {
-                m_context->inspector_release_focus();
-                (void)m_context->inspector_pointer_up(-1.F, -1.F);
-            }
+            const auto was_active = inspector_active();
+            m_inspector_enabled   = value;
+            if (!value) m_inspector_shown = false;
+            m_redraw_requested = true;
+
+            if (was_active != inspector_active()) m_inspector_changed = true;
+            if (!value) release_inspector_input();
         }
 
 
-        /// Returns whether the inspector sidebar is currently shown.
+        /// Returns whether the inspector may be shown.
         [[nodiscard]]
         auto inspector_enabled() const noexcept -> bool
         { return m_inspector_enabled; }
 
 
-        /// Flips the inspector sidebar.
-        void toggle_inspector() noexcept { set_inspector_enabled(!m_inspector_enabled); }
+        /// Shows or hides the inspector sidebar. Showing it opts in to the
+        /// inspector first, so release builds can enable it with this call
+        /// alone.
+        void set_inspector_shown(bool value = true) noexcept
+        {
+            if (!value)
+            {
+                if (!m_inspector_shown) return;
+
+                const auto was_active = inspector_active();
+                m_inspector_shown     = false;
+                m_redraw_requested    = true;
+                if (was_active != inspector_active()) m_inspector_changed = true;
+                release_inspector_input();
+                return;
+            }
+
+            if (!m_inspector_enabled)
+            {
+                // Opting in is explicit, but it should not dock the panel
+                // until this method has finished making the panel visible.
+                m_inspector_enabled = true;
+                m_redraw_requested  = true;
+            }
+
+            if (m_inspector_shown) return;
+            m_inspector_shown   = true;
+            m_redraw_requested  = true;
+            m_inspector_changed = true;
+        }
+
+
+        /// Returns whether the inspector sidebar is currently docked.
+        [[nodiscard]]
+        auto inspector_shown() const noexcept -> bool
+        { return m_inspector_shown; }
+
+
+        /// Flips the inspector sidebar, opting in when it is disabled.
+        void toggle_inspector() noexcept { set_inspector_shown(!m_inspector_shown); }
 
 
         /// Returns the node pinned in the inspector tree, if any.
@@ -1099,6 +1142,22 @@ namespace sleet
         static constexpr auto inspector_bar_id        = "sleet.inspector.bar";
         static constexpr auto inspector_toggle_action = "sleet.inspector.toggle";
 
+        [[nodiscard]]
+        auto inspector_active() const noexcept -> bool
+        { return m_inspector_enabled and m_inspector_shown; }
+
+
+        /// Drops focus and any captured pointer when the inspector leaves the
+        /// frame, so page input does not remain captured by a hidden panel.
+        void release_inspector_input() noexcept
+        {
+            if (m_context == nullptr) return;
+
+            m_context->inspector_release_focus();
+            (void)m_context->inspector_pointer_up(-1.F, -1.F);
+            (void)m_context->inspector_pointer_move(-1.F, -1.F);
+        }
+
         std::unique_ptr<SDL_Window, _impl::window_deleter>     m_window;
         std::unique_ptr<SDL_Renderer, _impl::renderer_deleter> m_renderer;
 
@@ -1121,8 +1180,11 @@ namespace sleet
         /// Disables easing globally, for accessibility settings.
         bool m_reduced_motion = false;
 
-        /// Whether the built-in inspector sidebar is drawn.
+        /// Whether the built-in inspector can be shown.
         bool m_inspector_enabled = SLEET_ENABLE_INSPECTOR != 0;
+
+        /// Whether the inspector sidebar is docked and interactive.
+        bool m_inspector_shown = false;
 
         /// Whether the inspector's bar pane is collapsed to the right edge.
         bool m_inspector_collapsed = false;
@@ -3776,7 +3838,7 @@ namespace sleet
         {
             const auto point = to_logical(native.motion.x, native.motion.y);
 
-            if (m_inspector_enabled and !pointer_busy(current)
+            if (inspector_active() and !pointer_busy(current)
                 and context.inspector_pointer_move(point.x, point.y))
             {
                 hide_tooltip(current);
@@ -3803,8 +3865,15 @@ namespace sleet
 
             update_cursor(current, hit, point);
 
-            current.pointer_target
+            const auto next_target
                 = hit != nullptr ? std::optional<widget::widget_id> { hit->id } : std::nullopt;
+
+            // The inspector panel bakes hover details and row highlights into
+            // its widget subtree, so a new page target needs a fresh layout.
+            if (inspector_active() and current.pointer_target != next_target)
+                mark_layout_dirty(current);
+
+            current.pointer_target = next_target;
             restart_tooltip(current);
 
             auto next_hover = visual_target(hit);
@@ -3834,7 +3903,7 @@ namespace sleet
                 hide_tooltip(current);
                 current.tooltip_hover.reset();
 
-                if (native.button.button == SDL_BUTTON_LEFT and m_inspector_enabled
+                if (native.button.button == SDL_BUTTON_LEFT and inspector_active()
                     and !pointer_busy(current))
                 {
                     if (context.inspector_pointer_down(point.x, point.y,
@@ -3858,14 +3927,14 @@ namespace sleet
                     // Clicking the page hands keyboard navigation back to it.
                     context.inspector_release_focus();
                 }
-                else if (m_inspector_enabled and native.button.button != SDL_BUTTON_LEFT
+                else if (inspector_active() and native.button.button != SDL_BUTTON_LEFT
                          and context.inspector_contains(point.x, point.y))
                 {
                     use_default_cursor();
                     return;
                 }
             }
-            else if (m_inspector_enabled and native.button.button != SDL_BUTTON_LEFT
+            else if (inspector_active() and native.button.button != SDL_BUTTON_LEFT
                      and context.inspector_contains(point.x, point.y))
             {
                 return;
@@ -4328,7 +4397,7 @@ namespace sleet
 
             const auto point = to_logical(native.wheel.mouse_x, native.wheel.mouse_y);
 
-            if (m_inspector_enabled and context.inspector_wheel(point.x, point.y, native.wheel.y))
+            if (inspector_active() and context.inspector_wheel(point.x, point.y, native.wheel.y))
             {
                 mark_layout_dirty(current);
                 return;
@@ -4582,9 +4651,9 @@ namespace sleet
                            and (native.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0
                            and (native.key.mod & SDL_KMOD_SHIFT) != 0));
 
-                if (is_inspector_chord)
+                if (is_inspector_chord and m_inspector_enabled)
                 {
-                    set_inspector_enabled(!m_inspector_enabled);
+                    set_inspector_shown(!m_inspector_shown);
                     return;
                 }
 
@@ -4856,6 +4925,7 @@ namespace sleet
                 clear_pointer_state(current);
                 update_cursor(current, nullptr, {});
                 (void)context.inspector_pointer_move(-1.F, -1.F);
+                if (inspector_active()) mark_layout_dirty(current);
                 break;
 
             case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -5202,7 +5272,7 @@ namespace sleet
             // its final location before it is built. Keeping one index per
             // tree makes lookups constant-time instead of walking the tree.
             auto page = std::move(*next_tree);
-            if (m_inspector_enabled and m_context != nullptr)
+            if (inspector_active() and m_context != nullptr)
             {
                 auto wrapped
                     = wrap_inspector(std::move(page), current.layout ? &*current.layout : nullptr);
@@ -5252,7 +5322,7 @@ namespace sleet
         {
             if (!current.tree) return true;
 
-            if (m_inspector_enabled and m_context != nullptr)
+            if (inspector_active() and m_context != nullptr)
                 if (!refresh_inspector(current)) return false;
 
             auto next_layout
@@ -5342,9 +5412,9 @@ namespace sleet
             sync_text_input(current);
             sync_text_input_area(current, context);
 
-            context.set_inspector(
-                { .enabled = m_inspector_enabled,
-                  .hovered = m_inspector_enabled ? current.pointer_target : std::nullopt });
+            const auto inspector = inspector_active();
+            context.set_inspector({ .enabled = inspector,
+                                    .hovered = inspector ? current.pointer_target : std::nullopt });
 
             if (auto result = context.render(*current.tree, *current.layout); !result)
             {

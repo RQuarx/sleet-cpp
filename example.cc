@@ -195,7 +195,7 @@ namespace
                                      muted("Every built-in widget in one interactive window. "
                                            "F12 toggles the inspector tree.")]
                                 | gap(2.F),
-                            spacer(), badge("v1.11.0")]
+                            spacer(), badge("v1.12.0")]
                     | gap(12.F) | width(sizing::fill()) | valign(align::center);
 
 

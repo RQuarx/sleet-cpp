@@ -43,8 +43,9 @@ renderer, and event loop.
   editing, combo-box selection, slider dragging, and scrolling.
 - System integration for platform theme and machine information, clipboard,
   runtime window mode, title, icon, size, screenshots, file drag-and-drop, and
-  touch input. Debug builds enable an interactive inspector sidebar with a
-  selectable widget tree, toggled with `F12` or `Ctrl/Cmd+Shift+I`.
+  touch input. Debug builds enable an interactive inspector with a selectable
+  widget tree, shown with `F12` or `Ctrl/Cmd+Shift+I`. Release builds start
+  disabled until the application opts in.
 - `ustring` and `ustring_view` keep UTF-8 valid and mutate by code point.
 - Layout can be tested without a window because the engine accepts a
   `text_measurer` callback.

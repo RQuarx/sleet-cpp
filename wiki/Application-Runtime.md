@@ -133,16 +133,19 @@ synthesized mouse events for touch are ignored to avoid firing twice.
 
 ### Inspector
 
-Debug builds start with an interactive inspector sidebar. Every visible widget
-gets a depth-colored outline. The panel is docked through a `bar`, so the page
-lays out in the remaining width instead of being covered. It lists the widget
-hierarchy and details for the selected node: kind, control, id, rectangle,
-depth, parent, flags, action, text, and source location. Details follow the
-pinned node first, then the node hovered in the page, then the row hovered in
-the tree. Click the divider to collapse the panel to the right edge; click the
-remaining handle to expand it again.
+Debug builds start with the inspector enabled but not shown; press `F12` or
+`Ctrl/Cmd+Shift+I` to dock it. Every visible widget gets a depth-colored
+outline. The panel is docked through a `bar`, so the page lays out in the
+remaining width instead of being covered. It lists the widget hierarchy and
+details for the selected node: kind, control, id, rectangle, depth, parent,
+flags, action, text, and source location. Details follow the pinned node first,
+then the node hovered in the page, then the row hovered in the tree. Click the
+divider to collapse the panel to the right edge; click the remaining handle to
+expand it again.
 
-Tree rows use a browser-devtools-style monospace tag with syntax colors: the
+Hovering a tree row outlines its page widget in blue and draws a matching
+border around the row; hovering a page widget highlights its row in turn. Tree
+rows use a browser-devtools-style monospace tag with syntax colors: the
 semantic control (or primitive kind), explicit id, text or placeholder and
 action attributes, and state flags such as hidden, disabled, checked, or
 selected. The resolved size follows in muted text. Faint indent guides show the
@@ -163,14 +166,21 @@ returns focus to the application. A pointer press that begins on the panel keeps
 ownership until release, even outside the panel, and gestures already in
 progress on the page are never stolen. Below 300x180 the panel is hidden.
 
-Press `F12` or `Ctrl/Cmd+Shift+I` to toggle it. `set_inspector_enabled(bool)` and
-`inspector_enabled()` control it programmatically, and `toggle_inspector()`
-flips the current state. `inspector_selected()` returns the pinned node.
-`SLEET_ENABLE_INSPECTOR` sets the initial state: it defaults to 1 in debug
-builds and 0 when `NDEBUG` is defined, so release builds start hidden. Set the
-`SLEET_INSPECTOR` environment variable to `0` to start hidden even in a debug
-build, or define `SLEET_ENABLE_INSPECTOR` before including
-`<sleet/application.hh>` to choose a different default.
+The inspector separates availability from visibility. `set_inspector_enabled`
+and `inspector_enabled()` control whether it can be used at all;
+`set_inspector_shown` and `inspector_shown()` dock or hide the sidebar.
+Enabling does not show the panel. Showing it opts in first, so release builds
+can call `set_inspector_shown(true)` alone. `toggle_inspector()` flips
+visibility and opts in if needed, while `F12` and `Ctrl/Cmd+Shift+I` only act
+when the inspector is enabled. Disabling the inspector also hides it.
+`inspector_selected()` returns the pinned node.
+
+`SLEET_ENABLE_INSPECTOR` sets the initial availability: it defaults to 1 in
+debug builds and 0 when `NDEBUG` is defined, so release builds start disabled.
+Debug builds still start hidden until the panel is shown. Set the
+`SLEET_INSPECTOR` environment variable to `0` to disable the inspector at
+startup even in a debug build, or define `SLEET_ENABLE_INSPECTOR` before
+including `<sleet/application.hh>` to choose a different default.
 
 ### Shortcuts
 

@@ -3505,9 +3505,12 @@ struct sleet::render_context::impl
         {
             const auto &entry       = inspector_hierarchy[inspector_visible[i]];
             const bool  is_selected = inspector_selected and *inspector_selected == entry.id;
-            const bool  is_hovered
-                = !is_selected and inspector_row_hovered and *inspector_row_hovered == entry.id;
-            const bool expanded = !inspector_collapsed.contains(entry.id);
+            const bool  is_row_hovered
+                = inspector_row_hovered and *inspector_row_hovered == entry.id;
+            const bool is_page_hovered
+                = !is_row_hovered and inspector_hovered and *inspector_hovered == entry.id;
+            const bool is_hovered = !is_selected and (is_row_hovered or is_page_hovered);
+            const bool expanded   = !inspector_collapsed.contains(entry.id);
 
             const auto row_bg = is_selected ? style.row_pin_bg
                               : is_hovered  ? style.row_hover_bg
@@ -3558,6 +3561,12 @@ struct sleet::render_context::impl
                 | width(sizing::fill()) | height(row_h)
                 | padding(math::edge_insets { 0.F, 8.F, 0.F, 6.F }) | background(row_bg)
                 | valign(widget::align::center) | clip());
+
+            // Hovering a row highlights the corresponding page widget through
+            // the outline pass; the row itself needs a border so the active
+            // tree entry is readable against the tree background.
+            if (is_hovered) widget::border(style.hover).apply(row);
+
             row.children = std::move(cells);
             rows.push_back(std::move(row));
         }

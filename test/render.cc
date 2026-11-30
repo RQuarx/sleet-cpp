@@ -980,10 +980,11 @@ const boost::ut::suite inspector_tree_tests = []
                 auto panel = context.inspector_panel_node(inspected, &*inspected_layout);
                 if (!panel) return false;
 
-                auto docked = to_data(bar({ .orientation  = bar_orientation::horizontal,
-                                            .side         = bar_side::end,
-                                            .pane_size    = context.inspector_panel_width(),
-                                            .divider_size = 6.F }));
+                auto docked = to_data(bar({ .orientation   = bar_orientation::horizontal,
+                                            .side          = bar_side::end,
+                                            .pane_size     = context.inspector_panel_width(),
+                                            .divider_size  = 6.F,
+                                            .toggle_action = {} }));
                 docked.id   = widget_id { "inspect-dock" };
                 docked.children.push_back(std::move(*panel));
                 docked.children.push_back(inspected);
@@ -1021,6 +1022,39 @@ const boost::ut::suite inspector_tree_tests = []
             const auto row_y = [&](std::size_t index)
             { return tree_rect->position.y + (row_h * (static_cast<float>(index) + 0.5F)); };
             const auto row_x = tree_rect->position.x + 80.F;
+
+            // Hovering a tree row outlines the page node and borders the row.
+            // Clearing the page hover first keeps the baseline free of the
+            // inspector's pointer-target highlight.
+            context.set_inspector({ .enabled = true, .hovered = std::nullopt });
+            expect(render_docked());
+            expect(context.inspector_pointer_move(row_x, row_y(1)));
+            expect(render_docked());
+
+            auto *hovered_pixels = SDL_RenderReadPixels(renderer, nullptr);
+            expect(hovered_pixels != nullptr);
+            if (hovered_pixels != nullptr)
+            {
+                std::uint8_t r = 0;
+                std::uint8_t g = 0;
+                std::uint8_t b = 0;
+                std::uint8_t a = 0;
+
+                expect(SDL_ReadSurfacePixel(hovered_pixels, 100, 20, &r, &g, &b, &a));
+                expect(b > 200 and b > r)
+                    << "the hovered inspector row did not highlight the page node";
+
+                auto row_border = false;
+                for (auto dx = 0; dx <= 2; dx++)
+                {
+                    expect(SDL_ReadSurfacePixel(hovered_pixels,
+                                                static_cast<int>(tree_rect->position.x) + dx,
+                                                static_cast<int>(row_y(1)), &r, &g, &b, &a));
+                    row_border = row_border or (b > 150 and b > r);
+                }
+                expect(row_border) << "the hovered inspector row has no border";
+                SDL_DestroySurface(hovered_pixels);
+            }
 
             // Clicking a row pins it and gives the panel keyboard focus.
             expect(context.inspector_pointer_down(row_x, row_y(1)));

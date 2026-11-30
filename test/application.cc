@@ -259,6 +259,41 @@ const boost::ut::suite application_tests = []
         expect(eq(observed.activates, 1));
     };
 
+    "the inspector separates enabled state from shown state"_test = []
+    {
+        using app = sleet::application<int, int>;
+
+        auto instance = app { "sleet-inspector-state-test", 320, 240 };
+
+        instance.set_inspector_enabled(false);
+        expect(!instance.inspector_enabled());
+        expect(!instance.inspector_shown());
+
+        // Enabling makes the inspector available without docking it.
+        instance.set_inspector_enabled();
+        expect(instance.inspector_enabled());
+        expect(!instance.inspector_shown());
+
+        instance.set_inspector_shown();
+        expect(instance.inspector_shown());
+
+        // Disabling also hides the sidebar.
+        instance.set_inspector_enabled(false);
+        expect(!instance.inspector_enabled());
+        expect(!instance.inspector_shown());
+
+        // Showing opts in, and toggling flips visibility without disabling.
+        instance.set_inspector_shown();
+        expect(instance.inspector_enabled());
+        expect(instance.inspector_shown());
+        instance.toggle_inspector();
+        expect(instance.inspector_enabled());
+        expect(!instance.inspector_shown());
+        instance.toggle_inspector();
+        expect(instance.inspector_shown());
+    };
+
+
     "system queries, window helpers, and screenshots work at runtime"_test = []
     {
         using namespace sleet::widget;
@@ -341,8 +376,14 @@ const boost::ut::suite application_tests = []
 
         instance.set_inspector_enabled();
         expect(instance.inspector_enabled());
+        expect(!instance.inspector_shown());
         instance.toggle_inspector();
+        expect(instance.inspector_shown());
+        instance.set_inspector_shown(false);
+        expect(!instance.inspector_shown());
+        instance.set_inspector_enabled(false);
         expect(!instance.inspector_enabled());
+        expect(!instance.inspector_shown());
 
         expect(eq(instance.run(), 0));
         expect(std::filesystem::exists(screenshot));
@@ -396,11 +437,11 @@ const boost::ut::suite application_tests = []
                         break;
                     case 6: push_key(SDLK_F12); break;
                     case 7:
-                        expect(instance.inspector_enabled());
+                        expect(instance.inspector_shown());
                         push_key(SDLK_I, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
                         break;
                     case 8:
-                        expect(!instance.inspector_enabled());
+                        expect(!instance.inspector_shown());
                         push_quit();
                         break;
                     default: break;
@@ -408,7 +449,9 @@ const boost::ut::suite application_tests = []
                     return std::nullopt;
                 });
 
-        instance.set_inspector_enabled(false);
+        instance.set_inspector_enabled(true);
+        expect(instance.inspector_enabled());
+        expect(!instance.inspector_shown());
 
         expect(eq(instance.run(), 0));
 
@@ -3304,7 +3347,7 @@ const boost::ut::suite inspector_input_tests = []
                         push_mouse(false, 400.F, 70.F);
                         break;
                     case 7:
-                        expect(!instance.inspector_enabled());
+                        expect(!instance.inspector_shown());
                         push_mouse(true, 100.F, 20.F);
                         push_mouse(false, 100.F, 20.F);
                         push_text("c");
@@ -3316,7 +3359,9 @@ const boost::ut::suite inspector_input_tests = []
                 });
 
         instance.set_inspector_enabled();
+        instance.set_inspector_shown();
         expect(instance.inspector_enabled());
+        expect(instance.inspector_shown());
 
         expect(eq(instance.run(), 0));
         expect(eq(observed.name, std::string { "ac" }));
@@ -3473,6 +3518,7 @@ const boost::ut::suite inspector_input_tests = []
                         break;
                     case 6:
                         expect(instance.inspector_enabled());
+                        expect(instance.inspector_shown());
                         expect(eq(observed.activations, 1));
                         expect(eq(toggle_events, 0));
                         push_quit();
@@ -3483,7 +3529,9 @@ const boost::ut::suite inspector_input_tests = []
                 });
 
         instance.set_inspector_enabled();
+        instance.set_inspector_shown();
         expect(instance.inspector_enabled());
+        expect(instance.inspector_shown());
 
         expect(eq(instance.run(), 0));
         expect(eq(observed.activations, 1));
