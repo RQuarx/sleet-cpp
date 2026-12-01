@@ -1016,7 +1016,7 @@ const boost::ut::suite inspector_tree_tests = []
             const auto row_line
                 = context.line_height(font_spec { .role = font_role::code, .size = 12.F });
             expect(row_line.has_value());
-            const auto row_h = std::max(20.F, row_line.value_or(14.F) + 6.F);
+            const auto row_h = std::max(22.F, row_line.value_or(14.F) + 8.F);
             expect(tree_rect->size.y >= row_h * 3.F) << "the tree is too short to browse";
 
             const auto row_y = [&](std::size_t index)
@@ -1050,7 +1050,7 @@ const boost::ut::suite inspector_tree_tests = []
                     expect(SDL_ReadSurfacePixel(hovered_pixels,
                                                 static_cast<int>(tree_rect->position.x) + dx,
                                                 static_cast<int>(row_y(1)), &r, &g, &b, &a));
-                    row_border = row_border or (b > 150 and b > r);
+                    row_border = row_border or (b > 140 and b > r);
                 }
                 expect(row_border) << "the hovered inspector row has no border";
                 SDL_DestroySurface(hovered_pixels);
@@ -1081,7 +1081,7 @@ const boost::ut::suite inspector_tree_tests = []
                 expect(SDL_ReadSurfacePixel(selected_pixels,
                                             static_cast<int>(tree_rect->right() - 12.F),
                                             static_cast<int>(row_y(1)), &r, &g, &b, &a));
-                expect(r >= 35 and b >= 55) << "the selected row was not highlighted";
+                expect(b > 55 and b > r + 20) << "the selected row was not highlighted";
                 SDL_DestroySurface(selected_pixels);
             }
 

@@ -56,26 +56,21 @@ namespace sleet::render_detail
 
     constexpr auto inspector_tree_id = "sleet.inspector.tree";
 
-    enum class node_token_style : std::uint8_t
-    {
-        punctuation,
-        tag,
-        control,
-        id,
-        attribute,
-        string,
-    };
+    constexpr auto inspector_detail_label_width = 64.F;
 
-    struct node_row_token
-    {
-        std::string      text;
-        node_token_style style = node_token_style::punctuation;
-    };
+    constexpr auto inspector_type_width = 68.F;
 
+    constexpr auto inspector_detail_value_size = 11.5F;
+
+    /// A row's parts, rendered as native inspector columns instead of
+    /// markup-like text.
     struct node_row_text
     {
-        std::vector<node_row_token> primary;
-        std::string                 meta;
+        std::string type;
+        std::string id;
+        std::string summary;
+        std::string state;
+        std::string meta;
     };
 
     struct font_key
@@ -299,10 +294,10 @@ namespace sleet::render_detail
     auto intersect(const SDL_Rect &lhs, const SDL_Rect &rhs) noexcept -> SDL_Rect;
 
     [[nodiscard]]
-    auto control_kind_name(sleet::widget::control_kind kind) noexcept -> std::string_view;
+    auto control_type_name(sleet::widget::control_kind kind) noexcept -> std::string_view;
 
     [[nodiscard]]
-    auto control_tag_name(sleet::widget::control_kind kind) noexcept -> std::string_view;
+    auto node_type_name(const node_data &node) noexcept -> std::string_view;
 
     [[nodiscard]]
     auto ellipsize(std::string_view text, std::size_t max_bytes) -> std::string;
@@ -497,35 +492,45 @@ struct sleet::render_context::impl
 
     struct inspector_style
     {
-        float scale      = 1.F;
         float line_width = 1.F;
         float row_line_h = 14.F;
 
-        color hover        = {};
-        color selected     = {};
-        color foreground   = {};
-        color muted        = {};
-        color row_hover_bg = {};
-        color row_pin_bg   = {};
-        color guide        = {};
+        color hover           = {};
+        color selected        = {};
+        color foreground      = {};
+        color muted           = {};
+        color row_hover_bg    = {};
+        color row_selected_bg = {};
+        color guide           = {};
 
-        color syntax_punctuation = {};
-        color syntax_tag         = {};
-        color syntax_control     = {};
-        color syntax_id          = {};
-        color syntax_attribute   = {};
-        color syntax_string      = {};
-        color syntax_meta        = {};
-
-        font_spec row_font = {};
+        color type_primitive = {};
+        color type_control   = {};
+        color node_id        = {};
+        color summary        = {};
+        color state          = {};
+        color meta           = {};
 
         std::array<color, 5> palette = {};
     };
 
+    enum class inspector_detail_tone : std::uint8_t
+    {
+        normal,
+        muted,
+        accent,
+    };
+
     struct inspector_detail_line
     {
-        std::string label;
-        std::string value;
+        std::string           label;
+        std::string           value;
+        inspector_detail_tone tone = inspector_detail_tone::normal;
+    };
+
+    struct inspector_details
+    {
+        std::string                        status;
+        std::vector<inspector_detail_line> lines;
     };
 
 
@@ -931,25 +936,17 @@ struct sleet::render_context::impl
     auto build_inspector_header(float header_h, const inspector_style &style) -> node_data;
 
     [[nodiscard]]
-    auto build_inspector_details_widget(const std::vector<inspector_detail_line> &lines,
-                                        const inspector_style &style) -> node_data;
+    auto build_inspector_details_widget(const inspector_details &details,
+                                        const inspector_style   &style) -> node_data;
 
     [[nodiscard]]
     auto build_inspector_details(const node_data             &root,
                                  const widget::layout_result *layout,
                                  const node_data             *detail_node,
-                                 float                        panel_width,
-                                 const inspector_style       &style)
-        -> std::vector<inspector_detail_line>;
+                                 float                        panel_width) -> inspector_details;
 
     [[nodiscard]]
     auto inspector_style_for_theme() -> inspector_style;
-
-    [[nodiscard]]
-    auto inspector_token_color(const inspector_style &style,
-                               node_token_style       token_style,
-                               bool                   node_visible,
-                               bool                   is_selected) const -> color;
 
     [[nodiscard]]
     auto inspector_panel_width() const noexcept -> float;

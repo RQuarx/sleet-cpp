@@ -31,51 +31,47 @@ namespace sleet::render_detail
     }
 
     [[nodiscard]]
-    auto control_kind_name(sleet::widget::control_kind kind) noexcept -> std::string_view
+    auto control_type_name(sleet::widget::control_kind kind) noexcept -> std::string_view
     {
         using sleet::widget::control_kind;
 
         switch (kind)
         {
-        case control_kind::none:               return "none";
-        case control_kind::text_input:         return "text_input";
-        case control_kind::combo_box:          return "combo_box";
-        case control_kind::combo_popup:        return "combo_popup";
-        case control_kind::combo_option:       return "combo_option";
-        case control_kind::slider:             return "slider";
-        case control_kind::checkbox_indicator: return "checkbox_indicator";
-        case control_kind::radio_indicator:    return "radio_indicator";
-        case control_kind::list_view:          return "list_view";
-        case control_kind::list_item:          return "list_item";
-        case control_kind::tree_view:          return "tree_view";
-        case control_kind::tree_item:          return "tree_item";
+        case control_kind::none:               return "None";
+        case control_kind::text_input:         return "Text input";
+        case control_kind::combo_box:          return "Combo box";
+        case control_kind::combo_popup:        return "Popup";
+        case control_kind::combo_option:       return "Option";
+        case control_kind::slider:             return "Slider";
+        case control_kind::checkbox_indicator: return "Checkbox";
+        case control_kind::radio_indicator:    return "Radio";
+        case control_kind::list_view:          return "List";
+        case control_kind::list_item:          return "List item";
+        case control_kind::tree_view:          return "Tree";
+        case control_kind::tree_item:          return "Tree item";
         }
 
-        return "none";
+        return "None";
     }
 
     [[nodiscard]]
-    auto control_tag_name(sleet::widget::control_kind kind) noexcept -> std::string_view
+    auto node_type_name(const node_data &node) noexcept -> std::string_view
     {
         using sleet::widget::control_kind;
+        using sleet::widget::node_kind;
 
-        switch (kind)
+        if (node.control != control_kind::none) return control_type_name(node.control);
+
+        switch (node.kind)
         {
-        case control_kind::none:               return "none";
-        case control_kind::text_input:         return "input";
-        case control_kind::combo_box:          return "select";
-        case control_kind::combo_popup:        return "popup";
-        case control_kind::combo_option:       return "option";
-        case control_kind::slider:             return "slider";
-        case control_kind::checkbox_indicator: return "checkbox";
-        case control_kind::radio_indicator:    return "radio";
-        case control_kind::list_view:          return "list";
-        case control_kind::list_item:          return "item";
-        case control_kind::tree_view:          return "tree";
-        case control_kind::tree_item:          return "tree-item";
+        case node_kind::box:    return "Box";
+        case node_kind::row:    return "Row";
+        case node_kind::column: return "Column";
+        case node_kind::text:   return "Text";
+        case node_kind::bar:    return "Bar";
         }
 
-        return "none";
+        return "Node";
     }
 
     [[nodiscard]]
@@ -112,88 +108,66 @@ namespace sleet::render_detail
     [[nodiscard]]
     auto node_short_label(const node_data &node) -> std::string
     {
-        auto label = std::string { sleet::widget::node_kind_to_string(node.kind) };
-        if (node.control != sleet::widget::control_kind::none)
-            label += std::format(":{}", control_kind_name(node.control));
-
-        const auto id = node.id.view();
+        auto       label = std::string { node_type_name(node) };
+        const auto id    = node.id.view();
 
         if (!node_id_is_generated(id))
-            label += std::format("  #{}", id);
+            label += std::format(" #{}", id);
         else if (!node.text.empty())
-            label += std::format("  \"{}\"",
+            label += std::format(" \"{}\"",
                                  sleet::widget::sanitize_single_line(ellipsize(node.text, 28)));
         else if (!node.action.empty())
-            label += std::format("  -> {}", node.action);
+            label += std::format(" -> {}", node.action);
         else if (const auto source = node_source(node))
-            label += std::format("  {}", *source);
+            label += std::format(" {}", *source);
 
-        if (!node.visible) label += "  (hidden)";
+        if (!node.visible) label += " (hidden)";
         return label;
     }
 
     [[nodiscard]]
     auto node_row_label(const node_data &node, const rect *bounds) -> node_row_text
     {
-        using sleet::widget::control_kind;
-
-        auto       tokens = std::vector<node_row_token> {};
-        const auto add    = [&tokens](std::string text, node_token_style style)
-        { tokens.push_back({ std::move(text), style }); };
-
-        add("<", node_token_style::punctuation);
-
-        // The semantic control is a better element name than the primitive
-        // box/row/column/text kind.
-        if (node.control != control_kind::none)
-            add(std::string { control_tag_name(node.control) }, node_token_style::control);
-        else
-            add(std::string { sleet::widget::node_kind_to_string(node.kind) },
-                node_token_style::tag);
+        auto row = node_row_text {};
+        row.type = std::string { node_type_name(node) };
 
         const auto id = node.id.view();
-        if (!node_id_is_generated(id)) add(std::format(" #{}", id), node_token_style::id);
+        if (!node_id_is_generated(id)) row.id = std::format("#{}", ellipsize(id, 24));
 
         if (!node.text.empty())
-        {
-            const auto value_control = node.control == control_kind::text_input
-                                    or node.control == control_kind::combo_box;
-            add(value_control ? " value=" : " text=", node_token_style::attribute);
-            add(std::format("\"{}\"",
-                            sleet::widget::sanitize_single_line(ellipsize(node.text, 32))),
-                node_token_style::string);
-        }
+            row.summary = std::format(
+                "\"{}\"", sleet::widget::sanitize_single_line(ellipsize(node.text, 36)));
         else if (!node.placeholder.empty())
-        {
-            add(" placeholder=", node_token_style::attribute);
-            add(std::format("\"{}\"",
-                            sleet::widget::sanitize_single_line(ellipsize(node.placeholder, 24))),
-                node_token_style::string);
-        }
+            row.summary
+                = std::format("empty · placeholder \"{}\"",
+                              sleet::widget::sanitize_single_line(ellipsize(node.placeholder, 28)));
 
-        if (!node.action.empty())
+        if (row.summary.empty() and !node.action.empty())
+            row.summary = std::format("-> {}", ellipsize(node.action, 28));
+        else if (row.summary.empty())
+            if (const auto source = node_source(node)) row.summary = *source;
+
+        const auto add_state = [&row](std::string_view name)
         {
-            add(" action=", node_token_style::attribute);
-            add(std::format("\"{}\"", ellipsize(node.action, 24)), node_token_style::string);
-        }
+            if (!row.state.empty()) row.state += " · ";
+            row.state += name;
+        };
 
         // Only state that changes how the widget behaves or looks belongs in
         // the row. Structural flags stay in the details panel.
-        if (!node.visible) add(" hidden", node_token_style::attribute);
-        if (node.disabled) add(" disabled", node_token_style::attribute);
-        if (node.floating) add(" floating", node_token_style::attribute);
-        if (node.modal) add(" modal", node_token_style::attribute);
-        if (node.multiline) add(" multiline", node_token_style::attribute);
-        if (node.selected) add(" selected", node_token_style::attribute);
-        if (node.checked) add(" checked", node_token_style::attribute);
-        if (node.multi_select) add(" multi", node_token_style::attribute);
+        if (!node.visible) add_state("hidden");
+        if (node.disabled) add_state("disabled");
+        if (node.floating) add_state("floating");
+        if (node.modal) add_state("modal");
+        if (node.multiline) add_state("multiline");
+        if (node.selected) add_state("selected");
+        if (node.checked) add_state("checked");
+        if (node.multi_select) add_state("multi");
 
-        add(">", node_token_style::punctuation);
+        if (bounds != nullptr)
+            row.meta = std::format("{:.0f} × {:.0f}", bounds->size.x, bounds->size.y);
 
-        auto meta = std::string {};
-        if (bounds != nullptr) meta = std::format("{:.0f}x{:.0f}", bounds->size.x, bounds->size.y);
-
-        return { std::move(tokens), std::move(meta) };
+        return row;
     }
 
     [[nodiscard]]

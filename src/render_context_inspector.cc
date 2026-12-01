@@ -396,50 +396,66 @@ auto sleet::render_context::impl::draw_inspector_outlines(const node_data       
 auto sleet::render_context::impl::build_inspector_details(const node_data             &root,
                                                           const widget::layout_result *layout,
                                                           const node_data             *detail_node,
-                                                          float                        panel_width,
-                                                          const inspector_style       &style)
-    -> std::vector<inspector_detail_line>
+                                                          float panel_width) -> inspector_details
 {
-    auto       lines             = std::vector<inspector_detail_line> {};
-    const auto detail_char_width = std::max(1.F, inspector_text_width("M", style.row_font));
-    const auto max_detail_bytes
-        = static_cast<std::size_t>(std::max(12.F, (panel_width - 32.F) / detail_char_width));
-    const auto add_note = [&lines, max_detail_bytes](std::string_view text)
-    { lines.push_back({ {}, ellipsize(text, max_detail_bytes) }); };
-    const auto add_field = [&lines, max_detail_bytes](std::string_view name, std::string_view value)
-    {
-        auto       label  = std::format("{:<7} ", name);
-        const auto budget = max_detail_bytes > label.size() ? max_detail_bytes - label.size() : 0;
-        lines.push_back({ std::move(label), ellipsize(value, budget) });
-    };
+    const auto detail_font
+        = font_spec { .role = font_role::code, .size = inspector_detail_value_size };
+    const auto detail_char_width = std::max(1.F, inspector_text_width("M", detail_font));
+    const auto value_width
+        = std::max(16.F, panel_width - 24.F - inspector_detail_label_width - 8.F);
+    const auto max_value_bytes
+        = static_cast<std::size_t>(std::max(12.F, value_width / detail_char_width));
+    const auto note_width = std::max(16.F, panel_width - 24.F);
+    const auto max_note_bytes
+        = static_cast<std::size_t>(std::max(12.F, note_width / detail_char_width));
+
+    auto details = inspector_details {};
+
+    const auto add_note
+        = [&details, max_note_bytes](std::string_view text, inspector_detail_tone tone)
+    { details.lines.push_back({ {}, ellipsize(text, max_note_bytes), tone }); };
+    const auto add_field
+        = [&details, max_value_bytes](std::string_view name, std::string_view value,
+                                      inspector_detail_tone tone = inspector_detail_tone::normal)
+    { details.lines.push_back({ std::string { name }, ellipsize(value, max_value_bytes), tone }); };
 
     if (detail_node != nullptr)
     {
-        add_field("kind",
-                  std::format("{}   control {}", widget::node_kind_to_string(detail_node->kind),
-                              control_kind_name(detail_node->control)));
+        details.status = [this, detail_node]() -> std::string
+        {
+            if (inspector_selected and detail_node->id == *inspector_selected) return "PINNED";
+            if (inspector_row_hovered and detail_node->id == *inspector_row_hovered) return "ROW";
+            if (inspector_hovered and detail_node->id == *inspector_hovered) return "HOVER";
+            return "ROOT";
+        }();
+
+        add_field("kind", widget::node_kind_to_string(detail_node->kind));
+        if (detail_node->control != widget::control_kind::none)
+            add_field("control", control_type_name(detail_node->control));
+
+        add_field("id", detail_node->id.view(), inspector_detail_tone::accent);
+
+        if (const auto *bounds = layout != nullptr ? layout->find(detail_node->id) : nullptr)
+            add_field("rect", std::format("{:.0f}, {:.0f}  ·  {:.0f} × {:.0f}", bounds->position.x,
+                                          bounds->position.y, bounds->size.x, bounds->size.y));
+        else
+            add_field("rect", "not laid out", inspector_detail_tone::muted);
+
+        add_field("parent",
+                  detail_node->parent != nullptr ? node_short_label(*detail_node->parent)
+                                                 : std::string { "none" },
+                  detail_node->parent != nullptr ? inspector_detail_tone::normal
+                                                 : inspector_detail_tone::muted);
 
         auto depth = 0;
         for (auto *parent = detail_node->parent; parent != nullptr; parent = parent->parent)
             depth++;
-
-        add_field("id", detail_node->id.view());
-
-        if (const auto *bounds = layout != nullptr ? layout->find(detail_node->id) : nullptr)
-            add_field("rect", std::format("{:.0f}, {:.0f}   {:.0f} x {:.0f}", bounds->position.x,
-                                          bounds->position.y, bounds->size.x, bounds->size.y));
-        else
-            add_field("rect", "hidden");
-
-        add_field("depth", std::format("{}   parent {}", depth,
-                                       detail_node->parent != nullptr
-                                           ? node_short_label(*detail_node->parent)
-                                           : std::string { "-" }));
+        add_field("depth", std::format("{}", depth));
 
         auto       flags    = std::string {};
         const auto add_flag = [&flags](std::string_view name)
         {
-            if (!flags.empty()) flags += ", ";
+            if (!flags.empty()) flags += " · ";
             flags += name;
         };
 
@@ -451,34 +467,45 @@ auto sleet::render_context::impl::build_inspector_details(const node_data       
         if (detail_node->multiline) add_flag("multiline");
         if (detail_node->selected) add_flag("selected");
         if (detail_node->checked) add_flag("checked");
+        if (detail_node->multi_select) add_flag("multi");
         if (!detail_node->visible) add_flag("hidden");
-        add_field("flags", flags.empty() ? "none" : flags);
+        add_field("state", flags.empty() ? "none" : flags,
+                  flags.empty() ? inspector_detail_tone::muted : inspector_detail_tone::normal);
 
         if (!detail_node->action.empty()) add_field("action", detail_node->action);
         if (!detail_node->text.empty())
-        {
-            const auto snippet = ellipsize(detail_node->text, max_detail_bytes);
-            add_field("text", sleet::widget::sanitize_single_line(snippet));
-        }
+            add_field("text", sleet::widget::sanitize_single_line(
+                                  ellipsize(detail_node->text, max_value_bytes)));
+        if (!detail_node->placeholder.empty())
+            add_field("placeholder", sleet::widget::sanitize_single_line(
+                                         ellipsize(detail_node->placeholder, max_value_bytes)));
+        if (!detail_node->tooltip_text.empty())
+            add_field("tooltip", sleet::widget::sanitize_single_line(
+                                     ellipsize(detail_node->tooltip_text, max_value_bytes)));
         if (detail_node->origin.file_name() != nullptr)
-            add_field("source", std::format("{}:{}", file_stem(detail_node->origin.file_name()),
-                                            detail_node->origin.line()));
+            add_field("source",
+                      std::format("{}:{}", file_stem(detail_node->origin.file_name()),
+                                  detail_node->origin.line()),
+                      inspector_detail_tone::muted);
     }
     else
     {
-        add_field("kind", std::format("{}   control {}", widget::node_kind_to_string(root.kind),
-                                      control_kind_name(root.control)));
-        add_field("id", root.id.view());
-        add_field("rect", std::format("{:.0f}, {:.0f}   {:.0f} x {:.0f}",
+        details.status = "ROOT";
+        add_field("kind", widget::node_kind_to_string(root.kind));
+        if (root.control != widget::control_kind::none)
+            add_field("control", control_type_name(root.control));
+        add_field("id", root.id.view(), inspector_detail_tone::accent);
+        add_field("rect", std::format("{:.0f}, {:.0f}  ·  {:.0f} × {:.0f}",
                                       layout != nullptr ? layout->root.position.x : 0.F,
                                       layout != nullptr ? layout->root.position.y : 0.F,
                                       layout != nullptr ? layout->root.size.x : 0.F,
                                       layout != nullptr ? layout->root.size.y : 0.F));
         add_field("nodes", std::format("{}", inspector_hierarchy.size()));
-        add_note("Click a node to inspect it.");
+        add_note("Select a node in the tree to inspect its layout and state.",
+                 inspector_detail_tone::muted);
     }
 
-    return lines;
+    return details;
 }
 
 [[nodiscard]]
@@ -490,30 +517,27 @@ auto sleet::render_context::impl::inspector_style_for_theme() -> inspector_style
         = theme.focus.value_or(theme.accent.value_or(color { 90, 170, 255, 230 }));
     const auto selected_color = color { 255, 205, 120, 245 };
 
-    auto row_font   = font_spec { .role = font_role::code, .size = 12.F };
-    auto row_line_h = 14.F;
+    const auto row_font   = font_spec { .role = font_role::code, .size = 12.F };
+    auto       row_line_h = 14.F;
     if (auto font = get_font(row_font))
         row_line_h = std::max(12.F, static_cast<float>(TTF_GetFontHeight(*font)) / scale);
 
     return {
-        .scale      = scale,
         .line_width = line_width,
         .row_line_h = row_line_h,
         .hover      = hover_color,
         .selected   = selected_color,
         .foreground = color { 232, 235, 240, 255 },
-        .muted      = color { 150, 158, 170, 255 },
-        .row_hover_bg = color { 38, 43, 51, 255 },
-        .row_pin_bg   = color { 38, 80, 122, 255 },
-        .guide        = color { 48, 55, 66, 220 },
-        .syntax_punctuation = color { 128, 138, 152, 255 },
-        .syntax_tag         = color { 95, 180, 232, 255 },
-        .syntax_control     = color { 78, 201, 176, 255 },
-        .syntax_id          = color { 229, 192, 123, 255 },
-        .syntax_attribute   = color { 198, 146, 234, 255 },
-        .syntax_string      = color { 163, 209, 138, 255 },
-        .syntax_meta        = color { 126, 134, 146, 255 },
-        .row_font           = row_font,
+        .muted      = color { 148, 157, 170, 255 },
+        .row_hover_bg    = color { 33, 39, 47, 255 },
+        .row_selected_bg = color { 34, 54, 76, 255 },
+        .guide           = color { 52, 60, 72, 150 },
+        .type_primitive  = color { 124, 172, 222, 255 },
+        .type_control    = color { 103, 208, 185, 255 },
+        .node_id         = color { 229, 199, 132, 255 },
+        .summary         = color { 158, 168, 182, 255 },
+        .state           = color { 201, 153, 230, 255 },
+        .meta            = color { 122, 132, 146, 255 },
         .palette =
             {
                 color { 82, 190, 255, 210 },
@@ -523,42 +547,6 @@ auto sleet::render_context::impl::inspector_style_for_theme() -> inspector_style
                 color { 245, 160, 120, 200 },
             },
     };
-}
-
-[[nodiscard]]
-auto sleet::render_context::impl::inspector_token_color(const inspector_style &style,
-                                                        node_token_style       token_style,
-                                                        bool                   node_visible,
-                                                        bool is_selected) const -> color
-{
-    if (!node_visible and !is_selected) return style.muted;
-
-    // Selected rows keep the syntax colors but brighten them so the
-    // pinned node still reads as a browser element row.
-    if (is_selected)
-    {
-        switch (token_style)
-        {
-        case node_token_style::punctuation: return color { 200, 212, 228, 255 };
-        case node_token_style::tag:         return color { 135, 205, 255, 255 };
-        case node_token_style::control:     return color { 120, 228, 205, 255 };
-        case node_token_style::id:          return color { 255, 220, 150, 255 };
-        case node_token_style::attribute:   return color { 225, 185, 255, 255 };
-        case node_token_style::string:      return color { 190, 230, 170, 255 };
-        }
-    }
-
-    switch (token_style)
-    {
-    case node_token_style::punctuation: return style.syntax_punctuation;
-    case node_token_style::tag:         return style.syntax_tag;
-    case node_token_style::control:     return style.syntax_control;
-    case node_token_style::id:          return style.syntax_id;
-    case node_token_style::attribute:   return style.syntax_attribute;
-    case node_token_style::string:      return style.syntax_string;
-    }
-
-    return style.foreground;
 }
 
 [[nodiscard]]
@@ -581,59 +569,109 @@ auto sleet::render_context::impl::build_inspector_row(const inspector_node_entry
     using namespace sleet::widget;
 
     const bool expanded = !inspector_collapsed.contains(entry.id);
+    const bool visible  = entry.node->visible;
 
-    const auto row_bg = is_selected ? style.row_pin_bg
+    const auto row_bg = is_selected ? style.row_selected_bg
                       : is_hovered  ? style.row_hover_bg
                                     : color { 0, 0, 0, 0 };
-
-    auto cells = std::vector<node_data> {};
-    cells.reserve(8);
-
-    if (entry.depth > 0)
-        cells.push_back(widget::to_data(
-            widget::box() | width(static_cast<float>(entry.depth) * inspector_row_indent)));
-
-    const auto chevron = !entry.has_children ? std::string {}
-                       : expanded            ? std::string { "v" }
-                                             : std::string { ">" };
-    cells.push_back(
-        widget::to_data(widget::label(chevron) | width(inspector_disclosure_width)
-                        | text_role(font_role::code) | text_size(12.F)
-                        | foreground(is_selected           ? color { 255, 255, 255, 255 }
-                                     : entry.node->visible ? color { 170, 180, 195, 255 }
-                                                           : color { 104, 111, 121, 255 })
-                        | text_align(text_alignment::center) | text_wrap(text_wrap_mode::no_wrap)));
 
     const auto row_text = node_row_label(
         *entry.node, previous_layout != nullptr ? previous_layout->find(entry.id) : nullptr);
 
-    for (const auto &token : row_text.primary)
-        cells.push_back(
-            widget::to_data(widget::label(token.text) | text_role(font_role::code) | text_size(12.F)
-                            | foreground(inspector_token_color(style, token.style,
-                                                               entry.node->visible, is_selected))
+    const auto row_color = [&style, visible, is_selected](color base) -> color
+    {
+        if (!visible and !is_selected) return style.muted;
+        if (is_selected) return mix(base, color { 255, 255, 255, 255 }, 0.22F);
+        return base;
+    };
+
+    const auto type_color = row_color(
+        entry.node->control != control_kind::none ? style.type_control : style.type_primitive);
+    const auto id_color      = row_color(style.node_id);
+    const auto text_color    = row_color(style.summary);
+    const auto state_color   = row_color(style.state);
+    const auto meta_color    = row_color(style.meta);
+    const auto chevron_color = is_selected ? color { 255, 255, 255, 255 }
+                             : visible     ? style.muted
+                                           : color { 104, 111, 121, 255 };
+
+    auto cells = std::vector<node_data> {};
+    cells.reserve(4);
+
+    // A slim rail marks the pinned row without painting a heavy border over
+    // the surrounding tree. Non-selected rows keep the space so text aligns.
+    auto rail = widget::to_data(box() | width(2.F) | height(inspector_row_height) | radius(1.F));
+    if (is_selected) background(style.selected).apply(rail);
+    cells.push_back(std::move(rail));
+    cells.push_back(widget::to_data(box() | width(4.F)));
+
+    if (entry.depth > 0)
+    {
+        auto indent
+            = widget::to_data(row() | width(static_cast<float>(entry.depth) * inspector_row_indent)
+                              | height(sizing::fill()));
+
+        for (auto level = 0; level < entry.depth; level++)
+        {
+            indent.children.push_back(widget::to_data(box() | width(7.F)));
+            indent.children.push_back(widget::to_data(box() | width(1.F) | height(sizing::fill())
+                                                      | background(style.guide)));
+            indent.children.push_back(widget::to_data(box() | width(5.F)));
+        }
+
+        cells.push_back(std::move(indent));
+    }
+
+    auto content = widget::to_data(widget::row() | hexpand() | height(sizing::fill()) | gap(6.F)
+                                   | valign(widget::align::center));
+
+    const auto chevron = !entry.has_children ? std::string {}
+                       : expanded            ? std::string { "▾" }
+                                             : std::string { "▸" };
+    content.children.push_back(
+        widget::to_data(label(chevron) | width(inspector_disclosure_width)
+                        | text_role(font_role::code) | text_size(11.F) | foreground(chevron_color)
+                        | text_align(text_alignment::center) | text_wrap(text_wrap_mode::no_wrap)));
+
+    content.children.push_back(widget::to_data(
+        label(row_text.type) | width(inspector_type_width) | text_role(font_role::caption)
+        | text_size(10.F) | text_weight(font_weight::semibold) | foreground(type_color)
+        | text_wrap(text_wrap_mode::no_wrap)));
+
+    if (!row_text.id.empty())
+        content.children.push_back(
+            widget::to_data(label(row_text.id) | text_role(font_role::code) | text_size(12.F)
+                            | text_weight(font_weight::medium) | foreground(id_color)
                             | text_wrap(text_wrap_mode::no_wrap)));
 
+    if (!row_text.summary.empty())
+        content.children.push_back(
+            widget::to_data(label(row_text.summary) | text_role(font_role::body) | text_size(11.F)
+                            | foreground(text_color) | text_wrap(text_wrap_mode::no_wrap)));
+
+    if (!row_text.state.empty())
+        content.children.push_back(
+            widget::to_data(label(row_text.state) | text_role(font_role::caption) | text_size(10.F)
+                            | foreground(state_color) | text_wrap(text_wrap_mode::no_wrap)));
+
+    content.children.push_back(widget::to_data(box() | hexpand()));
+
     if (!row_text.meta.empty())
-    {
-        cells.push_back(widget::to_data(widget::box() | hexpand()));
-        cells.push_back(widget::to_data(
-            widget::label(row_text.meta) | text_role(font_role::code) | text_size(12.F)
-            | foreground(is_selected           ? color { 205, 214, 226, 255 }
-                         : entry.node->visible ? style.syntax_meta
-                                               : color { 104, 111, 121, 255 })
-            | text_wrap(text_wrap_mode::no_wrap)));
-    }
+        content.children.push_back(widget::to_data(label(row_text.meta) | text_role(font_role::code)
+                                                   | text_size(10.F) | foreground(meta_color)
+                                                   | text_wrap(text_wrap_mode::no_wrap)));
+
+    cells.push_back(std::move(content));
 
     auto row
         = widget::to_data(widget::row() | id(std::format("sleet.inspector.row/{}", entry.id.view()))
                           | width(sizing::fill()) | height(inspector_row_height)
-                          | padding(math::edge_insets { 0.F, 8.F, 0.F, 6.F }) | background(row_bg)
+                          | padding(math::edge_insets { 0.F, 8.F, 0.F, 0.F }) | background(row_bg)
                           | valign(widget::align::center) | clip());
 
-    // Hovering a row highlights the corresponding page widget through
-    // the outline pass; the row itself needs a border so the active
-    // tree entry is readable against the tree background.
+    // Hovering a row highlights the corresponding page widget through the
+    // outline pass; the row itself needs a border so the active tree entry
+    // stays readable against the tree background.
     if (is_hovered) widget::border(style.hover).apply(row);
 
     row.children = std::move(cells);
@@ -648,19 +686,19 @@ auto sleet::render_context::impl::build_inspector_scrollbar(float tree_h)
 
     if (inspector_content_height <= tree_h or tree_h <= 0.F) return std::nullopt;
 
-    const auto track_bg   = color { 45, 50, 60, 255 };
-    const auto thumb_bg   = color { 120, 130, 145, 255 };
+    const auto track_bg   = color { 39, 45, 54, 255 };
+    const auto thumb_bg   = color { 100, 111, 127, 255 };
     const auto max_scroll = std::max(1.F, inspector_content_height - tree_h);
     const auto thumb_h    = std::max(18.F, tree_h * tree_h / inspector_content_height);
     const auto travel     = std::max(1.F, tree_h - thumb_h);
     const auto thumb_y    = std::clamp(inspector_scroll / max_scroll, 0.F, 1.F) * travel;
 
-    auto track = widget::to_data(widget::column() | width(5.F) | height(sizing::fill())
-                                 | background(track_bg) | radius(2.5F));
+    auto track = widget::to_data(widget::column() | width(6.F) | height(sizing::fill())
+                                 | background(track_bg) | radius(3.F));
     track.children.push_back(
         widget::to_data(widget::box() | width(sizing::fill()) | height(thumb_y)));
     track.children.push_back(widget::to_data(widget::box() | width(sizing::fill()) | height(thumb_h)
-                                             | background(thumb_bg) | radius(2.5F)));
+                                             | background(thumb_bg) | radius(3.F)));
     track.children.push_back(widget::to_data(widget::spacer()));
     return track;
 }
@@ -672,43 +710,91 @@ auto sleet::render_context::impl::build_inspector_header(float                  
     using namespace sleet::widget;
 
     auto header = widget::to_data(widget::row() | width(sizing::fill()) | height(header_h)
-                                  | valign(widget::align::center));
+                                  | gap(8.F) | valign(widget::align::center));
+    header.children.push_back(widget::to_data(box() | width(3.F) | height(header_h * 0.55F)
+                                              | radius(1.5F) | background(style.hover)));
     header.children.push_back(
-        widget::to_data(widget::label("SLEET INSPECTOR") | text_role(font_role::caption)
-                        | text_weight(font_weight::bold) | foreground(style.hover)));
+        widget::to_data(widget::label("Inspector") | text_role(font_role::caption) | text_size(11.F)
+                        | text_weight(font_weight::semibold) | foreground(style.foreground)));
     header.children.push_back(widget::to_data(widget::spacer()));
-    header.children.push_back(
-        widget::to_data(widget::label(std::format("{} nodes", inspector_hierarchy.size()))
-                        | text_role(font_role::caption) | foreground(style.muted)));
+    header.children.push_back(widget::to_data(
+        widget::label(std::format("{} nodes", inspector_hierarchy.size()))
+        | text_role(font_role::caption) | text_size(10.F) | foreground(style.muted)));
     return header;
 }
 
 [[nodiscard]]
-auto sleet::render_context::impl::build_inspector_details_widget(
-    const std::vector<inspector_detail_line> &lines, const inspector_style &style) -> node_data
+auto sleet::render_context::impl::build_inspector_details_widget(const inspector_details &details,
+                                                                 const inspector_style   &style)
+    -> node_data
 {
     using namespace sleet::widget;
 
-    auto details = widget::to_data(widget::column() | width(sizing::fill()) | gap(2.F));
-    details.children.push_back(
-        widget::to_data(widget::label(inspector_selected ? "DETAILS   pinned" : "DETAILS")
-                        | text_role(font_role::caption) | text_weight(font_weight::bold)
-                        | foreground(inspector_selected ? style.selected : style.muted)));
-
-    for (const auto &line : lines)
+    const auto value_color = [&style](inspector_detail_tone tone) -> color
     {
-        auto row = widget::to_data(widget::row() | width(sizing::fill()) | gap(6.F));
-        if (!line.label.empty())
-            row.children.push_back(widget::to_data(
-                widget::label(line.label) | text_role(font_role::code) | text_size(12.F)
-                | foreground(style.syntax_meta) | text_wrap(text_wrap_mode::no_wrap)));
-        row.children.push_back(
-            widget::to_data(widget::label(line.value) | text_role(font_role::code) | text_size(12.F)
-                            | foreground(style.foreground) | text_wrap(text_wrap_mode::no_wrap)));
-        details.children.push_back(std::move(row));
+        switch (tone)
+        {
+        case inspector_detail_tone::muted:  return style.muted;
+        case inspector_detail_tone::accent: return style.node_id;
+        case inspector_detail_tone::normal: return style.foreground;
+        }
+
+        return style.foreground;
+    };
+
+    const auto status_color = [&style](std::string_view status) -> color
+    {
+        if (status == "PINNED") return style.selected;
+        if (status == "HOVER" or status == "ROW") return style.hover;
+        return style.muted;
+    };
+
+    auto panel = widget::to_data(widget::column() | width(sizing::fill()) | gap(3.F));
+
+    auto title = widget::to_data(widget::row() | width(sizing::fill()) | gap(8.F)
+                                 | valign(widget::align::center));
+    title.children.push_back(
+        widget::to_data(widget::label("DETAILS") | text_role(font_role::caption) | text_size(10.F)
+                        | text_weight(font_weight::semibold) | foreground(style.muted)));
+    title.children.push_back(widget::to_data(widget::spacer()));
+
+    if (!details.status.empty())
+    {
+        const auto color = status_color(details.status);
+        auto       pill  = widget::to_data(
+            box() | padding(1.F, 6.F) | radius(4.F)
+            | background(details.status == "PINNED" ? style.row_selected_bg : style.row_hover_bg));
+        pill.children.push_back(widget::to_data(
+            widget::label(details.status) | text_role(font_role::caption) | text_size(9.F)
+            | text_weight(font_weight::semibold) | foreground(color)));
+        title.children.push_back(std::move(pill));
     }
 
-    return details;
+    panel.children.push_back(std::move(title));
+
+    for (const auto &line : details.lines)
+    {
+        if (line.label.empty())
+        {
+            panel.children.push_back(widget::to_data(
+                label(line.value) | text_role(font_role::body) | text_size(10.F)
+                | foreground(value_color(line.tone)) | text_wrap(text_wrap_mode::no_wrap)));
+            continue;
+        }
+
+        auto row = widget::to_data(widget::row() | width(sizing::fill()) | gap(8.F)
+                                   | valign(widget::align::center));
+        row.children.push_back(widget::to_data(
+            label(line.label) | width(inspector_detail_label_width) | text_role(font_role::caption)
+            | text_size(10.F) | text_weight(font_weight::semibold) | foreground(style.meta)
+            | text_wrap(text_wrap_mode::no_wrap)));
+        row.children.push_back(widget::to_data(
+            label(line.value) | text_role(font_role::code) | text_size(inspector_detail_value_size)
+            | foreground(value_color(line.tone)) | text_wrap(text_wrap_mode::no_wrap)));
+        panel.children.push_back(std::move(row));
+    }
+
+    return panel;
 }
 
 [[nodiscard]]
@@ -758,31 +844,33 @@ auto sleet::render_context::impl::build_inspector_panel(
 
     const auto style       = inspector_style_for_theme();
     const auto panel_width = inspector_panel_width();
-    const auto row_h       = std::max(20.F, style.row_line_h + 6.F);
+    const auto row_h       = std::max(22.F, style.row_line_h + 8.F);
 
     inspector_row_height     = row_h;
     inspector_content_height = static_cast<float>(inspector_visible.size() + 1) * row_h;
     inspector_scroll         = inspector_snap_scroll(inspector_scroll);
     inspector_first_row      = inspector_first_visible();
 
-    const auto panel_bg     = color { 16, 18, 22, 255 };
-    const auto panel_border = color { 70, 78, 90, 255 };
-    const auto tree_bg      = color { 11, 13, 17, 255 };
-    const auto divider      = color { 60, 66, 76, 255 };
+    const auto panel_bg     = color { 17, 19, 24, 255 };
+    const auto panel_border = color { 52, 60, 72, 255 };
+    const auto tree_bg      = color { 12, 14, 18, 255 };
+    const auto divider      = color { 44, 50, 60, 255 };
 
     const auto  detail_id   = inspector_selected ? inspector_selected
                             : inspector_hovered  ? inspector_hovered
                                                  : inspector_row_hovered;
     const auto *detail_node = detail_id ? root.find(*detail_id) : nullptr;
 
-    auto lines = build_inspector_details(root, previous_layout, detail_node, panel_width, style);
+    auto details = build_inspector_details(root, previous_layout, detail_node, panel_width);
 
-    const auto header_h        = style.row_line_h + 4.F;
-    const auto details_title_h = style.row_line_h + 6.F;
+    const auto header_h        = std::max(row_h, 24.F);
+    const auto details_title_h = std::max(18.F, style.row_line_h + 4.F);
+    const auto details_line_h  = std::max(16.F, style.row_line_h + 2.F);
     const auto details_h
-        = details_title_h + (static_cast<float>(lines.size()) * (style.row_line_h + 2.F));
-    const auto hint_h       = style.row_line_h;
-    const auto fixed_h      = header_h + 1.F + 1.F + details_h + hint_h + (6.F * 5.F);
+        = details_title_h + (static_cast<float>(details.lines.size()) * (details_line_h + 3.F));
+    const auto hint_h       = std::max(14.F, style.row_line_h);
+    const auto panel_gap    = 8.F;
+    const auto fixed_h      = header_h + 1.F + 1.F + details_h + hint_h + (panel_gap * 5.F);
     const auto tree_h       = std::max(row_h * 3.F, viewport.y - 24.F - fixed_h);
     const auto visible_rows = static_cast<std::size_t>(std::ceil(tree_h / row_h)) + 2;
 
@@ -790,11 +878,11 @@ auto sleet::render_context::impl::build_inspector_panel(
 
     auto tree
         = widget::to_data(widget::column() | id(inspector_tree_id) | width(sizing::fill())
-                          | height(sizing::fill()) | background(tree_bg) | radius(5.F) | clip());
+                          | height(sizing::fill()) | background(tree_bg) | radius(6.F) | clip());
     tree.children = std::move(rows);
 
     auto tree_area = widget::to_data(widget::row() | width(sizing::fill()) | height(sizing::fill())
-                                     | gap(4.F));
+                                     | gap(6.F));
     tree_area.children.push_back(std::move(tree));
 
     if (auto scrollbar = build_inspector_scrollbar(tree_h))
@@ -805,23 +893,33 @@ auto sleet::render_context::impl::build_inspector_panel(
     auto details_rule = widget::to_data(widget::box() | width(sizing::fill()) | height(1.F)
                                         | background(divider));
 
-    auto details = build_inspector_details_widget(lines, style);
+    auto details_widget = build_inspector_details_widget(details, style);
 
-    auto hint = widget::to_data(
-        widget::label(
-            ellipsize("Click to pin  |  arrows navigate  |  Esc release",
-                      static_cast<std::size_t>(std::max(12.F, (panel_width - 32.F) / 6.4F))))
-        | text_role(font_role::caption) | foreground(style.muted)
-        | text_wrap(text_wrap_mode::no_wrap));
+    const auto hint_font  = font_spec { .role = font_role::caption, .size = 10.F };
+    const auto hint_text  = std::string { "Click to pin · Arrows navigate · Esc release" };
+    const auto hint_limit = std::max(16.F, panel_width - 24.F);
+    const auto hint_width = inspector_text_width(hint_text, hint_font);
+
+    auto hint_label = hint_text;
+    if (hint_width > hint_limit)
+    {
+        const auto char_width = std::max(1.F, hint_width / static_cast<float>(hint_text.size()));
+        hint_label = ellipsize(hint_text,
+                               static_cast<std::size_t>(std::max(12.F, hint_limit / char_width)));
+    }
+
+    auto hint = widget::to_data(widget::label(hint_label) | text_role(font_role::caption)
+                                | text_size(10.F) | foreground(style.muted)
+                                | text_wrap(text_wrap_mode::no_wrap));
 
     auto panel = widget::to_data(widget::column() | id(inspector_panel_id) | width(sizing::fill())
-                                 | height(sizing::fill()) | padding(12.F) | gap(6.F)
+                                 | height(sizing::fill()) | padding(12.F) | gap(panel_gap)
                                  | background(panel_bg) | border(panel_border) | clip());
     panel.children.push_back(build_inspector_header(header_h, style));
     panel.children.push_back(std::move(rule));
     panel.children.push_back(std::move(tree_area));
     panel.children.push_back(std::move(details_rule));
-    panel.children.push_back(std::move(details));
+    panel.children.push_back(std::move(details_widget));
     panel.children.push_back(std::move(hint));
 
     return panel;

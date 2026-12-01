@@ -144,14 +144,15 @@ divider to collapse the panel to the right edge; click the remaining handle to
 expand it again.
 
 Hovering a tree row outlines its page widget in blue and draws a matching
-border around the row; hovering a page widget highlights its row in turn. Tree
-rows use a browser-devtools-style monospace tag with syntax colors: the
-semantic control (or primitive kind), explicit id, text or placeholder and
-action attributes, and state flags such as hidden, disabled, checked, or
-selected. The resolved size follows in muted text. Faint indent guides show the
-hierarchy, and rows truncate to the panel width. The details section repeats
-every field in full, including position, depth, parent, structural flags, and
-source location.
+border around the row; hovering a page widget highlights its row in turn. Rows
+use a native inspector layout rather than element-markup syntax: a colored type
+label for the semantic control or primitive kind, the explicit id, a short
+text, placeholder, action, or source preview, state words such as hidden or
+disabled, and the resolved size in muted text. A colored rail marks the pinned
+row, and faint indent guides show the hierarchy. Rows truncate to the panel
+width. The details section stacks aligned key/value fields for the kind,
+control, id, rectangle, parent, depth, state, action, text, placeholder,
+tooltip, and source location, with a PINNED, HOVER, ROW, or ROOT status tag.
 
 Click a row to pin it; the selected node gets an amber outline and fill, and the
 row stays highlighted. Click a disclosure triangle, or double-click a row, to
