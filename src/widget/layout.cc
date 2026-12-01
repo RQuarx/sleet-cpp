@@ -81,7 +81,7 @@ auto sleet::widget::calculate_layout(const node_data     &root,
 {
     if (!measure) return sleet::error { "calculate_layout requires a text measurer." }.unexpected();
 
-    auto measured_tree = build_measured(root);
+    auto measured_tree = measured {};
 
     if (auto res = measure_intrinsic(root, measured_tree, measure); !res)
         return std::move(res.error()).unexpected();

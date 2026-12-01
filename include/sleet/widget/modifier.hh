@@ -96,7 +96,7 @@ namespace sleet::widget
     inline auto bar_toggle(std::string action)
     {
         return _impl::make_modifier([action = std::move(action)](node_data &data)
-                                    { data.bar_toggle_action = std::move(action); });
+                                    { data.bar_toggle_action = action; });
     }
 
 

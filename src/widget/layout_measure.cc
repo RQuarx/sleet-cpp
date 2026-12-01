@@ -3,19 +3,6 @@
 
 namespace sleet::widget::layout_detail
 {
-    auto build_measured(const node_data &widget) -> measured
-    {
-        measured result;
-        result.widget = &widget;
-        result.children.reserve(widget.children.size());
-
-        for (const auto &child : widget.children)
-            result.children.emplace_back(build_measured(child));
-
-        return result;
-    }
-
-
     [[nodiscard]]
     auto effective_width_limit(const node_data &node, std::optional<float> width_limit)
         -> std::optional<float>

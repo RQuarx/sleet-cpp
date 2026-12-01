@@ -85,7 +85,8 @@ namespace sleet::render_detail
         int                size  = 16;
         TTF_FontStyleFlags flags = TTF_STYLE_NORMAL;
 
-        [[nodiscard]] friend auto operator==(font_key, font_key) noexcept -> bool = default;
+        [[nodiscard]] friend auto operator==(const font_key &, const font_key &) noexcept -> bool
+            = default;
     };
 
     [[nodiscard]]
@@ -111,7 +112,8 @@ namespace sleet::render_detail
         int         weight = 400;
         bool        italic = false;
 
-        [[nodiscard]] friend auto operator==(family_key, family_key) noexcept -> bool = default;
+        [[nodiscard]] friend auto operator==(const family_key &, const family_key &) noexcept
+            -> bool = default;
     };
 
     struct family_key_hash
@@ -133,7 +135,8 @@ namespace sleet::render_detail
         bool                       italic = false;
         std::vector<std::uint32_t> code_points;
 
-        [[nodiscard]] friend auto operator==(fallback_key, fallback_key) noexcept -> bool = default;
+        [[nodiscard]] friend auto operator==(const fallback_key &, const fallback_key &) noexcept
+            -> bool = default;
     };
 
     struct fallback_key_hash

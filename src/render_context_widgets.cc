@@ -216,7 +216,7 @@ auto sleet::render_context::impl::enabled_border(const node_data &node) const no
         case widget::control_kind::radio_indicator:
             normal = node.checked ? theme.accent : theme.border;
             break;
-        case widget::control_kind::combo_option: break;
+        case widget::control_kind::combo_option:
         case widget::control_kind::slider:
         case widget::control_kind::list_view:
         case widget::control_kind::list_item:

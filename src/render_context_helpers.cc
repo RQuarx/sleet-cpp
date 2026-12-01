@@ -236,7 +236,7 @@ namespace sleet::render_detail
         constexpr auto half_pi  = pi / 2.F;
 
         std::vector<SDL_FPoint> points;
-        points.reserve(4 * (segments + 1));
+        points.reserve(static_cast<std::size_t>(segments + 1) * 4);
 
         const auto arc = [&](float cx, float cy, float start, float end)
         {

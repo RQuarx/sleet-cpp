@@ -173,9 +173,6 @@ namespace sleet::widget::layout_detail
     }
 
     [[nodiscard]]
-    auto build_measured(const node_data &widget) -> measured;
-
-    [[nodiscard]]
     auto measure_intrinsic(const node_data &node, measured &result, const text_measurer &measure)
         -> kei::result<>;
 

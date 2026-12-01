@@ -36,18 +36,18 @@ namespace
                         std::string                   hint,
                         std::source_location          origin) -> combo_box_node
     {
-        const auto display = value.empty() ? hint : value;
+        auto display = value.empty() ? std::move(hint) : value;
 
         // The renderer draws the disclosure chevron; the blank box keeps the
         // label from running underneath it.
         auto header_content
-            = row(origin)[label(display, origin) | hexpand() | align_self(align::center),
+            = row(origin)[label(std::move(display), origin) | hexpand() | align_self(align::center),
                           box(origin) | width(8.F) | align_self(align::center)]
             | gap(8.F) | width(sizing::fill()) | valign(align::center);
 
         auto header = box(origin)[std::move(header_content)] | padding(8.F, 10.F) | height(36.F)
                     | width(sizing::fill()) | control(control_kind::combo_box) | focusable()
-                    | on_click(action) | text_of(value) | transition(0.12F);
+                    | on_click(action) | text_of(std::move(value)) | transition(0.12F);
 
         auto result = column(origin);
         result     |= width(sizing::fill());
@@ -166,12 +166,12 @@ auto sleet::widget::combo_box(std::string              value,
 }
 
 
-auto sleet::widget::combo_box(std::string              value,
-                              std::vector<std::string> options,
-                              std::vector<widget_id>   option_ids,
-                              std::string              action,
-                              std::string              hint,
-                              std::source_location     origin) -> combo_box_node
+auto sleet::widget::combo_box(std::string                   value,
+                              std::vector<std::string>      options,
+                              const std::vector<widget_id> &option_ids,
+                              std::string                   action,
+                              std::string                   hint,
+                              std::source_location          origin) -> combo_box_node
 {
     return make_combo_box(std::move(value), std::move(options), &option_ids, std::move(action),
                           std::move(hint), origin);

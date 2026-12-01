@@ -208,11 +208,11 @@ namespace sleet::widget
     /// overload when the option list is reordered or filtered between frames.
     /// \param option_ids One id per option; extra ids are ignored.
     [[nodiscard]]
-    auto combo_box(std::string              value,
-                   std::vector<std::string> options,
-                   std::vector<widget_id>   option_ids,
-                   std::string              action,
-                   std::string              hint = {},
+    auto combo_box(std::string                   value,
+                   std::vector<std::string>      options,
+                   const std::vector<widget_id> &option_ids,
+                   std::string                   action,
+                   std::string                   hint = {},
                    std::source_location origin = std::source_location::current()) -> combo_box_node;
 
     /// A checkbox with a text label.

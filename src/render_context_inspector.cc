@@ -404,9 +404,9 @@ auto sleet::render_context::impl::build_inspector_details(const node_data       
     const auto detail_char_width = std::max(1.F, inspector_text_width("M", style.row_font));
     const auto max_detail_bytes
         = static_cast<std::size_t>(std::max(12.F, (panel_width - 32.F) / detail_char_width));
-    const auto add_note = [&lines, max_detail_bytes](std::string text)
+    const auto add_note = [&lines, max_detail_bytes](std::string_view text)
     { lines.push_back({ {}, ellipsize(text, max_detail_bytes) }); };
-    const auto add_field = [&lines, max_detail_bytes](std::string_view name, std::string value)
+    const auto add_field = [&lines, max_detail_bytes](std::string_view name, std::string_view value)
     {
         auto       label  = std::format("{:<7} ", name);
         const auto budget = max_detail_bytes > label.size() ? max_detail_bytes - label.size() : 0;
@@ -423,7 +423,7 @@ auto sleet::render_context::impl::build_inspector_details(const node_data       
         for (auto *parent = detail_node->parent; parent != nullptr; parent = parent->parent)
             depth++;
 
-        add_field("id", std::string { detail_node->id.view() });
+        add_field("id", detail_node->id.view());
 
         if (const auto *bounds = layout != nullptr ? layout->find(detail_node->id) : nullptr)
             add_field("rect", std::format("{:.0f}, {:.0f}   {:.0f} x {:.0f}", bounds->position.x,
@@ -468,7 +468,7 @@ auto sleet::render_context::impl::build_inspector_details(const node_data       
     {
         add_field("kind", std::format("{}   control {}", widget::node_kind_to_string(root.kind),
                                       control_kind_name(root.control)));
-        add_field("id", std::string { root.id.view() });
+        add_field("id", root.id.view());
         add_field("rect", std::format("{:.0f}, {:.0f}   {:.0f} x {:.0f}",
                                       layout != nullptr ? layout->root.position.x : 0.F,
                                       layout != nullptr ? layout->root.position.y : 0.F,
