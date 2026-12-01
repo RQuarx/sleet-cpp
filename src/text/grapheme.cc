@@ -50,6 +50,31 @@ namespace
     { return value >= 0x1F1E6U and value <= 0x1F1FFU; }
 
 
+    [[nodiscard]]
+    constexpr auto is_hangul_l(char32_t value) noexcept -> bool
+    { return (value >= 0x1100U and value <= 0x115FU) or (value >= 0xA960U and value <= 0xA97CU); }
+
+
+    [[nodiscard]]
+    constexpr auto is_hangul_v(char32_t value) noexcept -> bool
+    { return (value >= 0x1160U and value <= 0x11A7U) or (value >= 0xD7B0U and value <= 0xD7C6U); }
+
+
+    [[nodiscard]]
+    constexpr auto is_hangul_t(char32_t value) noexcept -> bool
+    { return (value >= 0x11A8U and value <= 0x11FFU) or (value >= 0xD7CBU and value <= 0xD7FBU); }
+
+
+    [[nodiscard]]
+    constexpr auto is_hangul_lv(char32_t value) noexcept -> bool
+    { return value >= 0xAC00U and value <= 0xD7A3U and (value - 0xAC00U) % 28U == 0U; }
+
+
+    [[nodiscard]]
+    constexpr auto is_hangul_lvt(char32_t value) noexcept -> bool
+    { return value >= 0xAC00U and value <= 0xD7A3U and (value - 0xAC00U) % 28U != 0U; }
+
+
     /// Counts contiguous regional indicators immediately before \p offset.
     /// Flags pair from the start of a run, so a run of three indicators is
     /// one flag plus a lone indicator rather than one lone indicator plus a
@@ -71,6 +96,41 @@ namespace
         }
 
         return count;
+    }
+
+
+    /// Whether a grapheme cluster boundary falls immediately before
+    /// \p offset. next_offset() applies the same rules in the forward
+    /// direction, so the two helpers always agree on where clusters end.
+    [[nodiscard]]
+    auto is_cluster_boundary(std::string_view text, std::size_t offset) noexcept -> bool
+    {
+        if (offset == 0 or offset >= text.size()) return true;
+
+        const auto right = sleet::txt::decode_at(text, offset);
+        if (is_extend(right.value)) return false;
+
+        const auto left = decode_before(text, offset);
+        if (left.value == 0x200DU) return false;
+
+        if (left.value == U'\r' and right.value == U'\n') return false;
+
+        if (is_regional_indicator(left.value) and is_regional_indicator(right.value))
+            return preceding_regional_indicators(text, offset) % 2 == 0;
+
+        if (is_hangul_l(left.value)
+            and (is_hangul_l(right.value) or is_hangul_v(right.value) or is_hangul_lv(right.value)
+                 or is_hangul_lvt(right.value)))
+            return false;
+
+        if ((is_hangul_lv(left.value) or is_hangul_v(left.value))
+            and (is_hangul_v(right.value) or is_hangul_t(right.value)))
+            return false;
+
+        if ((is_hangul_lvt(left.value) or is_hangul_t(left.value)) and is_hangul_t(right.value))
+            return false;
+
+        return true;
     }
 }
 
@@ -123,54 +183,19 @@ auto sleet::txt::previous_offset(std::string_view text, std::size_t offset) noex
     offset = clamp_offset(text, offset);
     if (offset == 0) return 0;
 
-    auto current = decode_before(text, offset);
-    auto start   = offset - current.length;
-
+    // Walk back to the nearest position that starts a new cluster. Using the
+    // same boundary predicate as next_offset() keeps caret movement
+    // round-tripping even for mixed ZWJ and regional-indicator sequences.
+    auto start = offset;
     while (start > 0)
     {
-        auto before = decode_before(text, start);
-
-        // A combining mark or trailing joiner belongs to the base character
-        // before it.
-        if (is_extend(current.value))
-        {
-            start  -= before.length;
-            current = before;
-            continue;
-        }
-
-        // Include the base and joiner of a ZWJ sequence.
-        if (before.value == 0x200DU)
-        {
-            start -= before.length;
-            if (start > 0)
-            {
-                auto base = decode_before(text, start);
-                start    -= base.length;
-                current   = base;
-            }
-            continue;
-        }
-
-        // Keep a regional-indicator flag pair together. Pair from the start of
-        // the run: in a three-indicator run, the last indicator is alone.
-        if (is_regional_indicator(current.value) and is_regional_indicator(before.value))
-        {
-            if (preceding_regional_indicators(text, start) % 2 == 1) start -= before.length;
-            break;
-        }
-
-        if (current.value == U'\n' and before.value == U'\r')
-        {
-            start  -= before.length;
-            current = before;
-            continue;
-        }
-
-        break;
+        const auto before    = decode_before(text, start);
+        const auto candidate = start - before.length;
+        if (is_cluster_boundary(text, candidate)) return candidate;
+        start = candidate;
     }
 
-    return start;
+    return 0;
 }
 
 
@@ -179,36 +204,80 @@ auto sleet::txt::next_offset(std::string_view text, std::size_t offset) noexcept
     offset = clamp_offset(text, offset);
     if (offset >= text.size()) return text.size();
 
-    const auto first = decode_at(text, offset);
-    auto       next  = offset + first.length;
+    const auto first   = decode_at(text, offset);
+    auto       next    = offset + first.length;
+    auto       current = first.value;
 
     if (first.value == U'\r' and next < text.size() and text[next] == '\n') return next + 1;
 
-    auto current = first.value;
+    // Track the position in a regional-indicator run. Flags pair from the
+    // start of the run, so pairing depends on the count rather than mere
+    // adjacency.
+    auto indicators = is_regional_indicator(first.value)
+                        ? preceding_regional_indicators(text, offset) + 1
+                        : std::size_t { 0 };
 
     while (next < text.size())
     {
         const auto candidate = decode_at(text, next);
 
-        if (is_extend(candidate.value) and candidate.value != 0x200DU)
+        // Combining marks, variation selectors, emoji modifiers, and joiners
+        // extend the cluster built so far.
+        if (is_extend(candidate.value))
         {
-            next += candidate.length;
+            next      += candidate.length;
+            current    = candidate.value;
+            indicators = 0;
             continue;
         }
 
-        if (current == 0x200DU or candidate.value == 0x200DU)
+        // A joiner also pulls in the code point that follows it.
+        if (current == 0x200DU)
+        {
+            next      += candidate.length;
+            current    = candidate.value;
+            indicators = is_regional_indicator(candidate.value) ? 1 : 0;
+            continue;
+        }
+
+        // Consume the second indicator only when this cluster starts a pair;
+        // otherwise the indicator is the lone tail of a run.
+        if (is_regional_indicator(current) and is_regional_indicator(candidate.value)
+            and indicators % 2 == 1)
         {
             next   += candidate.length;
             current = candidate.value;
+            ++indicators;
             continue;
         }
 
-        if (is_regional_indicator(current) and is_regional_indicator(candidate.value))
+        // Hangul jamo and syllable clusters: L x (L|V|LV|LVT), (LV|V) x (V|T),
+        // and (LVT|T) x T.
+        if (is_hangul_l(current)
+            and (is_hangul_l(candidate.value) or is_hangul_v(candidate.value)
+                 or is_hangul_lv(candidate.value) or is_hangul_lvt(candidate.value)))
         {
-            // Consume the second indicator only when this offset starts a
-            // pair; otherwise the indicator is the lone tail of a run.
-            if (preceding_regional_indicators(text, offset) % 2 == 0) next += candidate.length;
-            break;
+            next      += candidate.length;
+            current    = candidate.value;
+            indicators = 0;
+            continue;
+        }
+
+        if ((is_hangul_lv(current) or is_hangul_v(current))
+            and (is_hangul_v(candidate.value) or is_hangul_t(candidate.value)))
+        {
+            next      += candidate.length;
+            current    = candidate.value;
+            indicators = 0;
+            continue;
+        }
+
+        if ((is_hangul_lvt(current) or is_hangul_t(current)) and is_hangul_t(candidate.value))
+        {
+            next      += candidate.length;
+            current    = candidate.value;
+            indicators = 0;
+            continue;
         }
 
         break;

@@ -127,6 +127,29 @@ const boost::ut::suite control_tests = []
         expect(eq(next_offset(flags, 8), flags.size()));
         expect(eq(previous_offset(flags, flags.size()), 8_u));
         expect(eq(previous_offset(flags, 8), 0_u));
+
+        // A flag joined to an emoji through a ZWJ stays one cluster in both
+        // directions. Forward and reverse movement must agree on the edges.
+        const auto flag_joiner
+            = std::string_view { "\xF0\x9F\x87\xBA\xF0\x9F\x87\xB8\xE2\x80\x8D\xF0\x9F\x91\xA9" };
+        expect(eq(next_offset(flag_joiner, 0), flag_joiner.size()));
+        expect(eq(previous_offset(flag_joiner, flag_joiner.size()), 0_u));
+
+        // The same holds when a person precedes the joiner and a flag follows.
+        const auto joiner_flag
+            = std::string_view { "\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x87\xBA\xF0\x9F\x87\xB8" };
+        expect(eq(next_offset(joiner_flag, 0), joiner_flag.size()));
+        expect(eq(previous_offset(joiner_flag, joiner_flag.size()), 0_u));
+
+        // Hangul jamo form one cluster: L + V + T.
+        const auto jamo = std::string_view { "\xE1\x84\x80\xE1\x85\xA1\xE1\x86\xA8" };
+        expect(eq(next_offset(jamo, 0), jamo.size()));
+        expect(eq(previous_offset(jamo, jamo.size()), 0_u));
+
+        // A precomposed LV syllable followed by a trailing jamo also joins.
+        const auto syllable = std::string_view { "\xEA\xB0\x80\xE1\x86\xA8" };
+        expect(eq(next_offset(syllable, 0), syllable.size()));
+        expect(eq(previous_offset(syllable, syllable.size()), 0_u));
     };
 
     "word helpers stop at word and punctuation boundaries"_test = []

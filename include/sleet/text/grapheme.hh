@@ -27,8 +27,8 @@ namespace sleet::txt
 
 
     /// Moves one grapheme cluster to the left. Combining marks, variation
-    /// selectors, emoji modifiers, ZWJ sequences, and regional-indicator pairs
-    /// stay together.
+    /// selectors, emoji modifiers, ZWJ sequences, Hangul jamo, and
+    /// regional-indicator pairs stay together.
     [[nodiscard]]
     auto previous_offset(std::string_view text, std::size_t offset) noexcept -> std::size_t;
 
