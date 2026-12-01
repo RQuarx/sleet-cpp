@@ -153,8 +153,8 @@ namespace
         // Function keys are written F1 through F24. Accept the lower-case form
         // from the parser and hand SDL the canonical spelling.
         if (token.size() >= 2 and token.front() == 'f'
-            and std::all_of(token.begin() + 1, token.end(),
-                            [](char value) { return value >= '0' and value <= '9'; }))
+            and std::ranges::all_of(token.begin() + 1, token.end(),
+                                    [](char value) { return value >= '0' and value <= '9'; }))
         {
             auto canonical = token;
             canonical.front() = 'F';

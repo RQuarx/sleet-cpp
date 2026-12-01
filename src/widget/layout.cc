@@ -107,9 +107,9 @@ auto sleet::widget::calculate_layout(const node_data     &root,
     if (auto res = collect_rects(root, measured_tree, out); !res)
         return std::move(res.error()).unexpected();
 
-    std::stable_sort(out.floating.begin(), out.floating.end(),
-                     [](const floating_entry &first, const floating_entry &second)
-                     { return first.z_index < second.z_index; });
+    std::ranges::stable_sort(out.floating,
+                             [](const floating_entry &first, const floating_entry &second)
+                             { return first.z_index < second.z_index; });
 
     return out;
 }

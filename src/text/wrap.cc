@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -160,10 +161,9 @@ namespace
             auto prefix = break_inside_word(text, start, last->offset, *width_limit, measure_line);
             if (!prefix) return std::move(prefix.error()).unexpected();
 
-            auto after = std::upper_bound(
-                first, last + 1, prefix->offset,
-                [](std::size_t offset, const sleet::txt::break_opportunity &opportunity)
-                { return offset < opportunity.offset; });
+            auto after
+                = std::ranges::upper_bound(first, last + 1, prefix->offset, std::ranges::less {},
+                                           &sleet::txt::break_opportunity::offset);
 
             if (after != first)
             {
@@ -180,7 +180,7 @@ namespace
         // re-measuring every prefix.
         auto       best      = std::numeric_limits<std::size_t>::max();
         auto       best_kind = sleet::txt::break_kind::allowed;
-        const auto count     = static_cast<std::size_t>(std::distance(first, last)) + 1;
+        const auto count     = static_cast<std::size_t>(std::ranges::distance(first, last)) + 1;
         auto       lo        = std::size_t { 0 };
         auto       hi        = count;
 

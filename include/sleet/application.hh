@@ -2073,8 +2073,8 @@ namespace sleet
             }
 
             const auto it
-                = std::find_if(nodes.begin(), nodes.end(), [&current](const auto *node)
-                               { return current.focused and node->id == *current.focused; });
+                = std::ranges::find_if(nodes, [&current](const auto *node)
+                                       { return current.focused and node->id == *current.focused; });
 
             auto index = std::size_t { 0 };
             if (it == nodes.end())
@@ -3449,8 +3449,8 @@ namespace sleet
 
             auto index = std::size_t { 0 };
             if (const auto it
-                = std::find_if(options.begin(), options.end(), [&current](const auto *option)
-                               { return current.focused and option->id == *current.focused; });
+                = std::ranges::find_if(options, [&current](const auto *option)
+                                       { return current.focused and option->id == *current.focused; });
                 it != options.end())
             {
                 const auto current_index = static_cast<std::ptrdiff_t>(it - options.begin());
@@ -4514,8 +4514,8 @@ namespace sleet
 
             auto       index = std::size_t { 0 };
             const auto found
-                = std::find_if(members.begin(), members.end(), [&current](const auto *member)
-                               { return current.focused and member->id == *current.focused; });
+                = std::ranges::find_if(members, [&current](const auto *member)
+                                       { return current.focused and member->id == *current.focused; });
             if (found != members.end()) index = static_cast<std::size_t>(found - members.begin());
 
             if (edge)

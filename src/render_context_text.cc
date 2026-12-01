@@ -165,11 +165,10 @@ auto sleet::render_context::impl::missing_code_points(TTF_Font *font, std::strin
         const auto code_point = utf8::unchecked::next(current);
         if (code_point <= 0x7FU) continue;
         if (TTF_FontHasGlyph(font, code_point)) continue;
-        if (std::find(result.begin(), result.end(), code_point) == result.end())
-            result.push_back(code_point);
+        if (!std::ranges::contains(result, code_point)) result.push_back(code_point);
     }
 
-    std::sort(result.begin(), result.end());
+    std::ranges::sort(result);
     return result;
 }
 
@@ -251,9 +250,9 @@ void sleet::render_context::impl::trim_wrap_cache()
     for (auto it = wrap_cache.begin(); it != wrap_cache.end(); ++it) entries.push_back(it);
 
     const auto evict = entries.size() / 4;
-    std::nth_element(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(evict),
-                     entries.end(), [](iterator first, iterator second)
-                     { return first->second.last_used < second->second.last_used; });
+    std::ranges::nth_element(entries, entries.begin() + static_cast<std::ptrdiff_t>(evict),
+                             [](iterator first, iterator second)
+                             { return first->second.last_used < second->second.last_used; });
 
     for (std::size_t i = 0; i < evict; i++) wrap_cache.erase(entries[i]);
 }
@@ -373,9 +372,9 @@ auto sleet::render_context::impl::get_text_texture(std::string_view text, TTF_Fo
         for (auto it = text_cache.begin(); it != text_cache.end(); ++it) entries.push_back(it);
 
         const auto evict = entries.size() / 4;
-        std::nth_element(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(evict),
-                         entries.end(), [](iterator first, iterator second)
-                         { return first->second.last_used < second->second.last_used; });
+        std::ranges::nth_element(entries, entries.begin() + static_cast<std::ptrdiff_t>(evict),
+                                 [](iterator first, iterator second)
+                                 { return first->second.last_used < second->second.last_used; });
 
         for (std::size_t i = 0; i < evict; i++)
         {
@@ -484,7 +483,7 @@ auto sleet::render_context::impl::draw_justified_line(std::string_view text,
                                                       float            top,
                                                       float            line_height) -> kei::result<>
 {
-    const auto gaps  = static_cast<float>(std::count(text.begin(), text.end(), ' '));
+    const auto gaps  = static_cast<float>(std::ranges::count(text, ' '));
     const auto extra = content.size.x - line_width;
     if (gaps <= 0.F or extra <= 0.F) return {};
 
@@ -535,7 +534,7 @@ auto sleet::render_context::impl::draw_text_line(const rect              &conten
     const auto top = content.position.y + y_offset + (line_height * static_cast<float>(index));
 
     if (alignment == text_alignment::justify and !line.hard_break and line.width < content.size.x
-        and std::count(line.text.begin(), line.text.end(), ' ') > 0)
+        and std::ranges::count(line.text, ' ') > 0)
         return draw_justified_line(line.text, *font, fg, content, line.width, top, line_height);
 
     const auto x = content.position.x
