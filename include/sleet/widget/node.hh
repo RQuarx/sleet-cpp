@@ -226,6 +226,16 @@ namespace sleet::widget
         /// widget or one of its descendants.
         std::string tooltip_text;
 
+        /// Context menus attached to this widget. The context_menu modifier
+        /// stores one; a secondary click opens it at the pointer. The runtime
+        /// inserts the menu into the live tree only while it is open, so it
+        /// never affects normal layout.
+        std::vector<node_data> context_menus;
+
+        /// Marks the menu surface the runtime injects while a context menu is
+        /// open. Application views never set this directly.
+        bool menu_surface = false;
+
         /// Fills the parent's content box. Used by full-window overlays.
         bool backdrop = false;
 

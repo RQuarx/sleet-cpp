@@ -577,11 +577,11 @@ const boost::ut::suite application_tests = []
                 {
                     switch (++frame)
                     {
-                    case 2: push_finger(SDL_EVENT_FINGER_DOWN, 0.25F, 0.1F); break;
-                    case 3: push_finger(SDL_EVENT_FINGER_CANCELED, 0.25F, 0.1F); break;
-                    case 4: push_finger(SDL_EVENT_FINGER_DOWN, 0.25F, 0.1F); break;
-                    case 5: push_finger(SDL_EVENT_FINGER_UP, 0.25F, 0.1F); break;
-                    case 6: push_quit(); break;
+                    case 2:  push_finger(SDL_EVENT_FINGER_DOWN, 0.25F, 0.1F); break;
+                    case 3:  push_finger(SDL_EVENT_FINGER_CANCELED, 0.25F, 0.1F); break;
+                    case 4:  push_finger(SDL_EVENT_FINGER_DOWN, 0.25F, 0.1F); break;
+                    case 5:  push_finger(SDL_EVENT_FINGER_UP, 0.25F, 0.1F); break;
+                    case 6:  push_quit(); break;
                     default: break;
                     }
 
@@ -3253,6 +3253,280 @@ const boost::ut::suite modal_hit_tests = []
 };
 
 
+const boost::ut::suite context_menu_tests = []
+{
+    using namespace boost::ut;
+
+    "right-click menus open at the pointer and dismiss after an action"_test = []
+    {
+        using namespace sleet::widget;
+
+        auto theme = theme::default_dark();
+        if (!has_body_font(theme)) return;
+
+        struct state
+        {
+            int ones   = 0;
+            int unders = 0;
+        };
+
+        struct message
+        { std::string action; };
+
+        using app = sleet::application<state, message>;
+
+        auto observed = state {};
+        auto frame    = 0;
+
+        auto result
+            = app { "sleet-context-menu-test", 320, 240, std::move(theme) }
+                  .on_boot([]() -> kei::result<std::pair<state, message>>
+                           { return std::pair { state {}, message {} }; })
+                  .on_update(
+                      [](state &current, const message &value) -> kei::result<>
+                      {
+                          if (value.action == "one")
+                              current.ones++;
+                          else if (value.action == "under")
+                              current.unders++;
+                          return {};
+                      })
+                  .on_view(
+                      [&observed](const state &current)
+                      {
+                          observed = current;
+
+                          auto target
+                              = button("Under", "under") | width(200.F) | height(40.F)
+                              | context_menu(
+                                    menu()[menu_item("One", "one"), menu_item("Two", "two")]);
+                          return column()[std::move(target)];
+                      })
+                  .on_event(
+                      [](const sleet::event &input) -> std::optional<message>
+                      {
+                          const auto actionable = input.type == sleet::event::kind::activate
+                                               or input.type == sleet::event::kind::mouse_up;
+                          if (actionable and (input.action == "one" or input.action == "under"))
+                              return message { input.action };
+                          return std::nullopt;
+                      })
+                  .on_subscription(
+                      [&frame]() -> std::optional<message>
+                      {
+                          switch (++frame)
+                          {
+                          case 1:
+                              push_mouse(true, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                              push_mouse(false, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                              break;
+                          case 2: push_key(SDLK_RETURN); break;
+                          case 3: push_key(SDLK_RETURN); break;
+                          case 4:
+                              push_mouse(true, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                              push_mouse(false, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                              break;
+                          case 5: push_key(SDLK_ESCAPE); break;
+                          case 6: push_key(SDLK_RETURN); break;
+                          case 7:
+                              push_mouse(true, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                              push_mouse(false, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                              break;
+                          case 8:
+                              push_mouse(true, 280.F, 200.F);
+                              push_mouse(false, 280.F, 200.F);
+                              break;
+                          case 9: push_key(SDLK_RETURN); break;
+                          case 10:
+                              push_mouse(true, 10.F, 10.F);
+                              push_mouse(false, 10.F, 10.F);
+                              break;
+                          case 11: push_quit(); break;
+                          default: break;
+                          }
+
+                          return std::nullopt;
+                      })
+                  .run();
+
+        expect(eq(result, 0));
+        expect(eq(observed.ones, 1));
+        expect(eq(observed.unders, 1));
+    };
+
+
+    "right-click menus clamp to the viewport and activate on click"_test = []
+    {
+        using namespace sleet::widget;
+
+        auto theme = theme::default_dark();
+        if (!has_body_font(theme)) return;
+
+        struct state
+        {
+            int ones   = 0;
+            int unders = 0;
+        };
+
+        struct message
+        { std::string action; };
+
+        using app = sleet::application<state, message>;
+
+        auto observed = state {};
+        auto frame    = 0;
+
+        auto result
+            = app { "sleet-context-menu-clamp-test", 320, 240, std::move(theme) }
+                  .on_boot([]() -> kei::result<std::pair<state, message>>
+                           { return std::pair { state {}, message {} }; })
+                  .on_update(
+                      [](state &current, const message &value) -> kei::result<>
+                      {
+                          if (value.action == "one")
+                              current.ones++;
+                          else if (value.action == "under")
+                              current.unders++;
+                          return {};
+                      })
+                  .on_view(
+                      [&observed](const state &current)
+                      {
+                          observed = current;
+
+                          auto target = button("Under", "under") | size(sizing::fill())
+                                      | context_menu(menu()[menu_item("One", "one")] | width(120.F)
+                                                     | height(40.F));
+                          return column()[std::move(target)] | size(sizing::fill());
+                      })
+                  .on_event(
+                      [](const sleet::event &input) -> std::optional<message>
+                      {
+                          const auto actionable = input.type == sleet::event::kind::activate
+                                               or input.type == sleet::event::kind::mouse_up;
+                          if (actionable and (input.action == "one" or input.action == "under"))
+                              return message { input.action };
+                          return std::nullopt;
+                      })
+                  .on_subscription(
+                      [&frame]() -> std::optional<message>
+                      {
+                          switch (++frame)
+                          {
+                          case 1:
+                              push_mouse(true, 300.F, 230.F, SDL_BUTTON_RIGHT);
+                              push_mouse(false, 300.F, 230.F, SDL_BUTTON_RIGHT);
+                              break;
+                          case 2:
+                              // The clamped menu occupies (200, 200)-(320,
+                              // 240), so this lands on the first item. A menu
+                              // left at the pointer would miss it.
+                              push_mouse(true, 210.F, 210.F);
+                              push_mouse(false, 210.F, 210.F);
+                              break;
+                          case 3:  push_quit(); break;
+                          default: break;
+                          }
+
+                          return std::nullopt;
+                      })
+                  .run();
+
+        expect(eq(result, 0));
+        expect(eq(observed.ones, 1));
+        expect(eq(observed.unders, 0));
+    };
+
+
+    "context menus close when the owner disappears or focus is lost"_test = []
+    {
+        using namespace sleet::widget;
+
+        auto theme = theme::default_dark();
+        if (!has_body_font(theme)) return;
+
+        struct state
+        {
+            bool visible = true;
+            int  ones    = 0;
+        };
+
+        struct message
+        { std::string action; };
+
+        using app = sleet::application<state, message>;
+
+        auto observed = state {};
+        auto frame    = 0;
+
+        auto result = app { "sleet-context-menu-dismiss-test", 320, 240, std::move(theme) }
+                          .on_boot([]() -> kei::result<std::pair<state, message>>
+                                   { return std::pair { state {}, message {} }; })
+                          .on_update(
+                              [](state &current, const message &value) -> kei::result<>
+                              {
+                                  if (value.action == "hide")
+                                      current.visible = false;
+                                  else if (value.action == "show")
+                                      current.visible = true;
+                                  else if (value.action == "one")
+                                      current.ones++;
+                                  return {};
+                              })
+                          .on_view(
+                              [&observed](const state &current)
+                              {
+                                  observed = current;
+
+                                  if (!current.visible)
+                                      return column()[label("gone")] | size(sizing::fill());
+
+                                  auto target = button("Under", "under") | size(sizing::fill())
+                                              | context_menu(menu()[menu_item("One", "one")]);
+                                  return column()[std::move(target)] | size(sizing::fill());
+                              })
+                          .on_event(
+                              [](const sleet::event &input) -> std::optional<message>
+                              {
+                                  const auto actionable
+                                      = input.type == sleet::event::kind::activate
+                                     or input.type == sleet::event::kind::mouse_up;
+                                  if (actionable and input.action == "one")
+                                      return message { input.action };
+                                  return std::nullopt;
+                              })
+                          .on_subscription(
+                              [&frame]() -> std::optional<message>
+                              {
+                                  switch (++frame)
+                                  {
+                                  case 1:
+                                      push_mouse(true, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                                      push_mouse(false, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                                      break;
+                                  case 2: return message { "hide" };
+                                  case 3: push_key(SDLK_RETURN); break;
+                                  case 4: return message { "show" };
+                                  case 5:
+                                      push_mouse(true, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                                      push_mouse(false, 10.F, 10.F, SDL_BUTTON_RIGHT);
+                                      break;
+                                  case 6:  push_window_focus(false); break;
+                                  case 7:  push_key(SDLK_RETURN); break;
+                                  case 8:  push_quit(); break;
+                                  default: break;
+                                  }
+
+                                  return std::nullopt;
+                              })
+                          .run();
+
+        expect(eq(result, 0));
+        expect(eq(observed.ones, 0));
+    };
+};
+
+
 const boost::ut::suite inspector_input_tests = []
 {
     using namespace boost::ut;
@@ -3394,11 +3668,11 @@ const boost::ut::suite inspector_input_tests = []
             .on_view(
                 [](const state &)
                 {
-                    return bar({ .side          = bar_side::end,
-                                 .pane_size     = 280.F,
-                                 .divider_size  = 6.F,
-                                 .toggle_action = "dock" })
-                               [box() | id("bar-pane"), box() | id("bar-content")]
+                    return bar({ .side         = bar_side::end,
+                                 .pane_size    = 280.F,
+                                 .divider_size = 6.F,
+                                 .toggle_action
+                                 = "dock" })[box() | id("bar-pane"), box() | id("bar-content")]
                          | size(sizing::fill());
                 })
             .on_event(

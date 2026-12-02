@@ -85,6 +85,25 @@ const boost::ut::suite widget_tests = []
         expect(eq(adjusted_data.z_index, 7));
     };
 
+    "context menus attach to a widget without joining its children"_test = []
+    {
+        auto        widget = button("Under", "under")
+                           | context_menu(menu()[menu_item("One", "one"), menu_item("Two", "two")]);
+        const auto &data   = widget.data_view();
+
+        expect(eq(data.children.size(), 1_u));
+        expect(eq(data.context_menus.size(), 1_u));
+
+        const auto &menu_data = data.context_menus.front();
+        expect(menu_data.floating);
+        expect(menu_data.placement_anchor == anchor_point::top_left);
+        expect(eq(menu_data.children.size(), 2_u));
+        expect(eq(menu_data.children[0].action, std::string { "one" }));
+        expect(eq(menu_data.children[1].action, std::string { "two" }));
+        expect(!data.menu_surface);
+    };
+
+
     "bars expose pane orientation, edge, and collapse state"_test = []
     {
         auto widget = bar({ .orientation   = bar_orientation::vertical,

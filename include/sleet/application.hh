@@ -8,6 +8,7 @@
 #include <exception>
 #include <format>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <print>
@@ -236,6 +237,18 @@ namespace sleet
         {
             for (auto *current = node; current != nullptr; current = current->parent)
                 if (current->control != widget::control_kind::none) return current;
+            return nullptr;
+        }
+
+
+        /// Returns the nearest node, starting at \p node, that has a context
+        /// menu attached.
+        [[nodiscard]]
+        inline auto context_menu_target(const widget::node_data *node) noexcept
+            -> const widget::node_data *
+        {
+            for (auto *current = node; current != nullptr; current = current->parent)
+                if (!current->context_menus.empty()) return current;
             return nullptr;
         }
 
@@ -1142,6 +1155,10 @@ namespace sleet
         static constexpr auto inspector_bar_id        = "sleet.inspector.bar";
         static constexpr auto inspector_toggle_action = "sleet.inspector.toggle";
 
+        /// The id of the menu surface the runtime injects while a context menu
+        /// is open.
+        static constexpr auto context_menu_surface_id = "sleet.context_menu";
+
         [[nodiscard]]
         auto inspector_active() const noexcept -> bool
         { return m_inspector_enabled and m_inspector_shown; }
@@ -1341,6 +1358,15 @@ namespace sleet
             std::unordered_map<widget::widget_id, float> text_caret_goals;
 
             std::unordered_set<widget::widget_id> open_combos;
+
+            /// The widget whose attached context menu is open, and the window
+            /// point where it was requested.
+            std::optional<widget::widget_id> context_menu_owner;
+            math::vec2                       context_menu_position;
+
+            /// Suppresses the release that follows a click the runtime consumed
+            /// to dismiss a context menu or open one.
+            std::uint8_t swallow_button_up = 0;
 
             /// Wheel offsets, clamped to the measured content after layout.
             std::unordered_map<widget::widget_id, math::vec2> scrolls;
@@ -1712,9 +1738,10 @@ namespace sleet
         {
             if (!current.hovered and !current.pressed and !current.press_active
                 and !current.selecting and !current.dragging and !current.pointer_target
-                and !current.scrollbar_drag and !current.panning)
+                and !current.scrollbar_drag and !current.panning and current.swallow_button_up == 0)
                 return;
 
+            current.swallow_button_up = 0;
             current.hovered.reset();
             current.pointer_target.reset();
             current.pressed.reset();
@@ -2072,9 +2099,9 @@ namespace sleet
                 return;
             }
 
-            const auto it
-                = std::ranges::find_if(nodes, [&current](const auto *node)
-                                       { return current.focused and node->id == *current.focused; });
+            const auto it = std::ranges::find_if(
+                nodes, [&current](const auto *node)
+                { return current.focused and node->id == *current.focused; });
 
             auto index = std::size_t { 0 };
             if (it == nodes.end())
@@ -2253,8 +2280,7 @@ namespace sleet
                     ++it;
             }
 
-            for (auto it = current.text_caret_goals.begin();
-                 it != current.text_caret_goals.end();)
+            for (auto it = current.text_caret_goals.begin(); it != current.text_caret_goals.end();)
             {
                 const auto *node = find_node(current, it->first);
                 if (node == nullptr or node->control != widget::control_kind::text_input)
@@ -2416,6 +2442,67 @@ namespace sleet
             current.open_combos.clear();
             if (current.tree) apply_combo_visibility(*current.tree, current.open_combos);
             mark_layout_dirty(current);
+        }
+
+
+        /// Returns the injected menu surface while a context menu is open.
+        [[nodiscard]]
+        static auto open_context_menu_surface(session &current) -> widget::node_data *
+        {
+            if (!current.context_menu_owner or !current.tree) return nullptr;
+
+            auto *node = find_node(current, widget::widget_id { context_menu_surface_id });
+            return node != nullptr and node->menu_surface ? node : nullptr;
+        }
+
+
+        /// True when \p node is inside the currently open context menu.
+        [[nodiscard]]
+        static auto inside_context_menu(session &current, const widget::node_data *node) -> bool
+        {
+            const auto *menu = open_context_menu_surface(current);
+            return menu != nullptr and node != nullptr and _impl::inside_subtree(*node, *menu);
+        }
+
+
+        void open_context_menu(session &current, const widget::node_data &owner, math::vec2 point)
+        {
+            current.context_menu_owner    = owner.id;
+            current.context_menu_position = point;
+            current.swallow_button_up     = 0;
+
+            hide_tooltip(current);
+            current.tooltip_hover.reset();
+            mark_view_dirty(current);
+        }
+
+
+        static void close_context_menu(session &current)
+        {
+            if (!current.context_menu_owner) return;
+
+            current.context_menu_owner.reset();
+
+            // Remove the injected surface immediately so the rest of this
+            // event batch no longer treats it as the active modal.
+            if (current.tree.has_value())
+            {
+                auto      &children      = current.tree->children;
+                const auto previous_size = children.size();
+                std::erase_if(children, [](const auto &child) { return child.menu_surface; });
+
+                if (children.size() != previous_size)
+                {
+                    current.tree->refresh_parents(true);
+                    rebuild_node_index(current);
+                }
+            }
+
+            if (current.active_modal
+                and *current.active_modal == widget::widget_id { context_menu_surface_id })
+                current.active_modal.reset();
+
+            mark_view_dirty(current);
         }
 
 
@@ -3303,6 +3390,7 @@ namespace sleet
             case SDLK_SPACE:
                 if (native.key.repeat) return true;
                 emit_control(current, event::kind::activate, node, node.text);
+                if (inside_context_menu(current, &node)) close_context_menu(current);
                 return true;
 
             default: return false;
@@ -3403,6 +3491,7 @@ namespace sleet
             case SDLK_SPACE:
                 if (native.key.repeat) return true;
                 emit_control(current, event::kind::activate, node, node.text);
+                if (inside_context_menu(current, &node)) close_context_menu(current);
                 return true;
 
             default: return false;
@@ -3448,9 +3537,9 @@ namespace sleet
             if (options.empty()) return;
 
             auto index = std::size_t { 0 };
-            if (const auto it
-                = std::ranges::find_if(options, [&current](const auto *option)
-                                       { return current.focused and option->id == *current.focused; });
+            if (const auto it = std::ranges::find_if(
+                    options, [&current](const auto *option)
+                    { return current.focused and option->id == *current.focused; });
                 it != options.end())
             {
                 const auto current_index = static_cast<std::ptrdiff_t>(it - options.begin());
@@ -3606,6 +3695,7 @@ namespace sleet
             case SDLK_SPACE:
                 if (native.key.repeat) return true;
                 emit_control(current, event::kind::activate, *node);
+                if (inside_context_menu(current, node)) close_context_menu(current);
                 return true;
             default: return false;
             }
@@ -3898,13 +3988,61 @@ namespace sleet
             const bool is_down = native.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
             const auto point   = to_logical(native.button.x, native.button.y);
 
+            // A click that the runtime consumed while dismissing a context
+            // menu also consumes its matching release.
+            if (current.swallow_button_up != 0
+                and native.button.button == current.swallow_button_up)
+            {
+                if (!is_down) current.swallow_button_up = 0;
+                return;
+            }
+
+            const auto *menu = open_context_menu_surface(current);
+            const auto *menu_bounds
+                = menu != nullptr and current.layout ? current.layout->find(menu->id) : nullptr;
+            const auto menu_pointer = menu_bounds != nullptr and menu_bounds->contains(point);
+
+            if (native.button.button == SDL_BUTTON_RIGHT)
+            {
+                // A right click closes an open menu. Opening a new one takes
+                // the next right click so the first sequence stays consumed.
+                if (current.context_menu_owner)
+                {
+                    close_context_menu(current);
+                    if (is_down) current.swallow_button_up = SDL_BUTTON_RIGHT;
+                    return;
+                }
+
+                if (is_down)
+                {
+                    const auto *hit = hit_at(current, native.button.x, native.button.y);
+                    if (const auto *owner = _impl::context_menu_target(hit); owner != nullptr)
+                    {
+                        close_all_combos(current);
+                        open_context_menu(current, *owner, point);
+                        current.swallow_button_up = SDL_BUTTON_RIGHT;
+                        return;
+                    }
+                }
+            }
+
+            // Clicking outside an open menu only dismisses it. The following
+            // release must not activate the widget underneath.
+            if (native.button.button == SDL_BUTTON_LEFT and is_down and current.context_menu_owner
+                and !menu_pointer)
+            {
+                close_context_menu(current);
+                current.swallow_button_up = SDL_BUTTON_LEFT;
+                return;
+            }
+
             if (is_down)
             {
                 hide_tooltip(current);
                 current.tooltip_hover.reset();
 
                 if (native.button.button == SDL_BUTTON_LEFT and inspector_active()
-                    and !pointer_busy(current))
+                    and !pointer_busy(current) and !menu_pointer)
                 {
                     if (context.inspector_pointer_down(point.x, point.y,
                                                        static_cast<int>(native.button.clicks)))
@@ -3928,18 +4066,18 @@ namespace sleet
                     context.inspector_release_focus();
                 }
                 else if (inspector_active() and native.button.button != SDL_BUTTON_LEFT
-                         and context.inspector_contains(point.x, point.y))
+                         and !menu_pointer and context.inspector_contains(point.x, point.y))
                 {
                     use_default_cursor();
                     return;
                 }
             }
             else if (inspector_active() and native.button.button != SDL_BUTTON_LEFT
-                     and context.inspector_contains(point.x, point.y))
+                     and !menu_pointer and context.inspector_contains(point.x, point.y))
             {
                 return;
             }
-            else if (context.inspector_pointer_up(point.x, point.y))
+            else if (!menu_pointer and context.inspector_pointer_up(point.x, point.y))
             {
                 current.dirty = true;
                 return;
@@ -4052,6 +4190,10 @@ namespace sleet
                 and hit->modal and hit->id == current.active_modal and !hit->cancel_action.empty())
                 value.action = hit->cancel_action;
 
+            const auto dismiss_context_menu = native.button.button == SDL_BUTTON_LEFT and !is_down
+                                          and current.context_menu_owner and !value.action.empty()
+                                          and inside_context_menu(current, hit);
+
             dispatch(value, current);
 
             if (native.button.button == SDL_BUTTON_LEFT)
@@ -4064,6 +4206,10 @@ namespace sleet
 
                 update_press_state(current, hit, is_down);
             }
+
+            // Close last: removing the injected menu invalidates \c hit and the
+            // press-state bookkeeping above still reads it.
+            if (dismiss_context_menu) close_context_menu(current);
         }
 
 
@@ -4513,9 +4659,9 @@ namespace sleet
             if (members.empty()) return false;
 
             auto       index = std::size_t { 0 };
-            const auto found
-                = std::ranges::find_if(members, [&current](const auto *member)
-                                       { return current.focused and member->id == *current.focused; });
+            const auto found = std::ranges::find_if(
+                members, [&current](const auto *member)
+                { return current.focused and member->id == *current.focused; });
             if (found != members.end()) index = static_cast<std::size_t>(found - members.begin());
 
             if (edge)
@@ -4665,6 +4811,13 @@ namespace sleet
 
                 hide_tooltip(current);
                 current.tooltip_hover.reset();
+
+                if (native.key.key == SDLK_ESCAPE and !native.key.repeat
+                    and current.context_menu_owner)
+                {
+                    close_context_menu(current);
+                    return;
+                }
 
                 if (handle_focus_key(current, native)) return;
 
@@ -4932,6 +5085,7 @@ namespace sleet
                 {
                     clear_pointer_state(current);
                     close_all_combos(current);
+                    close_context_menu(current);
                     context.inspector_release_focus();
                     (void)context.inspector_pointer_up(-1.F, -1.F);
                     (void)context.inspector_pointer_move(-1.F, -1.F);
@@ -5250,6 +5404,80 @@ namespace sleet
         }
 
 
+        /// Copies the owner's attached menu into the live tree while a context
+        /// menu is open. The menu is appended to the root so it paints above
+        /// the whole page and does not join a layout flow.
+        static void attach_context_menu(session &current, widget::node_data &root)
+        {
+            if (!current.context_menu_owner) return;
+
+            auto *owner = root.find(*current.context_menu_owner);
+            if (owner == nullptr or owner->context_menus.empty())
+            {
+                current.context_menu_owner.reset();
+                return;
+            }
+
+            auto menu             = owner->context_menus.front();
+            menu.id               = widget::widget_id { context_menu_surface_id };
+            menu.floating         = true;
+            menu.placement_anchor = widget::anchor_point::top_left;
+            menu.placement        = {};
+            menu.z_index          = std::numeric_limits<int>::max();
+            menu.backdrop         = false;
+            menu.modal            = true;
+            menu.focus_scope      = true;
+            menu.visible          = true;
+            menu.menu_surface     = true;
+
+            root.children.push_back(std::move(menu));
+
+            if (auto result = root.finalize(); !result)
+            {
+                std::println(stderr, "sleet: context menu failed: {}", result.error().what());
+                root.children.pop_back();
+                current.context_menu_owner.reset();
+            }
+        }
+
+
+        /// Places the open context menu at the pointer and clamps it inside the
+        /// window. The stored placement keeps later reflows at the same spot.
+        void position_context_menu(session &current, widget::layout_result &layout)
+        {
+            auto *menu = open_context_menu_surface(current);
+            if (menu == nullptr) return;
+
+            const auto *bounds = layout.find(menu->id);
+            if (bounds == nullptr or !current.tree) return;
+
+            const auto viewport
+                = math::vec2 { static_cast<float>(m_width), static_cast<float>(m_height) };
+            const auto desired = math::vec2 {
+                std::clamp(current.context_menu_position.x, 0.F,
+                           std::max(0.F, viewport.x - bounds->size.x)),
+                std::clamp(current.context_menu_position.y, 0.F,
+                           std::max(0.F, viewport.y - bounds->size.y)),
+            };
+
+            const auto content_origin
+                = math::vec2 { layout.root.position.x + current.tree->padding.left,
+                               layout.root.position.y + current.tree->padding.top };
+            const auto anchor = content_origin + math::vec2 { menu->margin.left, menu->margin.top };
+            menu->placement   = desired - anchor;
+
+            // A floating node's descendants are positioned during layout, so
+            // shift the whole subtree when the final location differs from the
+            // raw pointer placement.
+            const auto delta = desired - bounds->position;
+            if (delta.x == 0.F and delta.y == 0.F) return;
+
+            if (auto it = layout.rects.find(menu->id); it != layout.rects.end())
+                it->second.position += delta;
+            translate_subtree(*menu, layout, delta);
+        }
+
+
         /// Rebuilds the tree from the view function and measures it. State
         /// changes, control edits, resizes, and theme changes take this path.
         template <typename Measure>
@@ -5284,6 +5512,8 @@ namespace sleet
                 page = std::move(wrapped);
             }
 
+            attach_context_menu(current, page);
+
             current.nodes.clear();
             current.tree = std::move(page);
             rebuild_node_index(current);
@@ -5305,6 +5535,8 @@ namespace sleet
             current.layout       = std::move(*next_layout);
             current.view_dirty   = false;
             current.layout_dirty = false;
+
+            position_context_menu(current, *current.layout);
 
             current.scroll_metrics.clear();
             ensure_visible(current, *current.layout);
@@ -5336,6 +5568,8 @@ namespace sleet
 
             current.layout       = std::move(*next_layout);
             current.layout_dirty = false;
+
+            position_context_menu(current, *current.layout);
 
             current.scroll_metrics.clear();
             ensure_visible(current, *current.layout);

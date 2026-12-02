@@ -71,6 +71,13 @@ events update the viewport and scale, then mark the frame dirty.
 `request_quit()` stops the loop after the current iteration and works from
 subscriptions and update callbacks, not just window-close events.
 
+Context menus are runtime state too. `context_menu(menu)` attaches a menu to a
+widget; a secondary click on it, or on a descendant without its own menu, opens
+the menu at the pointer. The runtime injects the panel as the topmost modal,
+clamps it to the window, traps focus, and dismisses it on Escape, an outside
+click, window focus loss, or when the owning widget disappears. Item actions
+dispatch normally and then close the menu.
+
 Tooltips are runtime state. The deepest hovered node with `tooltip()` on itself
 or an ancestor starts a 550 ms timer; pointer motion, clicks, scrolling, and
 focus changes hide the bubble. `set_tooltip_delay(ms)` changes that delay. Only

@@ -367,9 +367,12 @@ namespace
             | gap(8.F));
 
 
-        auto menu_holder = column()[button("Actions", "menu_toggle") | id("menu-trigger")
-                                    | tooltip("Open the quick actions menu")]
-                         | width(sizing::fit());
+        auto actions = button("Actions", "menu_toggle") | id("menu-trigger")
+                     | tooltip("Left click opens the menu; right click opens a context menu")
+                     | context_menu(menu()[menu_item("Duplicate", "menu_duplicate"),
+                                           menu_item("Archive", "menu_archive", true), separator(),
+                                           menu_item("Delete", "menu_delete")]);
+        auto menu_holder = column()[std::move(actions)] | width(sizing::fit());
 
         if (current.menu_open)
         {

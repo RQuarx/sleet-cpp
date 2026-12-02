@@ -234,6 +234,7 @@ box()[label("Hello")]
 | `depth(int)`, `expanded(bool)`, `has_children(bool)`, `on_toggle("action")` | Tree row indentation, disclosure state, and toggle action |
 | `transition(seconds, curve)`, `no_transition()` | Ease hover, press, and focus feedback; `no_transition()` opts out |
 | `tooltip("text")` | Show a tooltip after the pointer rests on the node or a descendant |
+| `context_menu(menu)` | Open the attached menu at the pointer on secondary click |
 | `backdrop(bool)` | Fill the parent content box and paint the theme scrim |
 | `focus_scope(bool)` | Keep Tab traversal inside this subtree once focus enters it |
 | `modal(cancel_action)`, `on_cancel("action")` | Block input outside the subtree and map Escape or a scrim click to an action |
@@ -302,9 +303,27 @@ Tooltips attach with `tooltip("text")`. The runtime shows one after the pointer
 rests for 550 ms on the node or a descendant that owns the tooltip, orients it
 above or below the anchor, and hides it on movement, clicks, or scrolling.
 
-A popup menu is a floating `menu()` panel, usually built from `menu_item`
-rows. Dismiss it by making the panel modal and toggling the state from the
-mapped action:
+Attach a context menu to any widget with `context_menu(menu)`. A secondary
+click on the widget, or on a descendant without its own menu, opens it at the
+pointer:
+
+```cpp
+auto trigger = button("Actions", "menu_toggle")
+             | context_menu(menu()[menu_item("Duplicate", "duplicate"),
+                                   menu_item("Archive", "archive", true),
+                                   separator(),
+                                   menu_item("Delete", "delete")]);
+```
+
+The runtime owns the open menu. It clamps the panel into the window, traps
+focus, and dismisses it on Escape, an outside click, window focus loss, or when
+the attached widget leaves the view. Activating an item dispatches its normal
+action and then closes the menu. A widget holds one attached menu, and menus
+cannot contain nested submenus.
+
+For a menu you position and toggle yourself, use a floating `menu()` panel,
+usually built from `menu_item` rows. Dismiss it by making the panel modal and
+toggling the state from the mapped action:
 
 ```cpp
 auto panel = menu() | placement(0.F, 40.F) | modal("menu_close");

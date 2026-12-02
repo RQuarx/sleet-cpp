@@ -664,6 +664,27 @@ namespace sleet::widget
     }
 
 
+    /// Attaches a menu that opens on secondary click. The runtime places the
+    /// menu at the pointer, clamps it to the window, traps focus while it is
+    /// open, and dismisses it on Escape, an outside click, window focus loss,
+    /// an item action, or when the attached widget leaves the view. The menu
+    /// may contain any widgets. Nested submenus are not supported, and a
+    /// second attachment replaces the first.
+    /// \param menu_widget The menu panel, usually built with \c menu and
+    /// \c menu_item.
+    template <_impl::widget_like W>
+    [[nodiscard]]
+    auto context_menu(W &&menu_widget)
+    {
+        return _impl::make_modifier(
+            [menu = _impl::take_data(std::forward<W>(menu_widget))](node_data &data)
+            {
+                data.context_menus.clear();
+                data.context_menus.push_back(menu);
+            });
+    }
+
+
     /// Fills the parent's content box. Full-window overlays use this to cover
     /// the window and anchor their contents.
     [[nodiscard]]

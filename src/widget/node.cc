@@ -108,6 +108,8 @@ namespace
         self.control_value      = std::forward<Other>(other).control_value;
         self.placeholder        = std::forward<Other>(other).placeholder;
         self.tooltip_text       = std::forward<Other>(other).tooltip_text;
+        self.context_menus      = std::forward<Other>(other).context_menus;
+        self.menu_surface       = std::forward<Other>(other).menu_surface;
         self.backdrop           = std::forward<Other>(other).backdrop;
         self.bar_vertical       = std::forward<Other>(other).bar_vertical;
         self.bar_pane_side      = std::forward<Other>(other).bar_pane_side;
