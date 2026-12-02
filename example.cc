@@ -64,6 +64,7 @@ namespace
             menu_toggle,
             menu_close,
             menu_pick,
+            inspector_toggle,
             dialog_open,
             dialog_cancel,
             dialog_save,
@@ -166,6 +167,7 @@ namespace
         if (action == "menu_close") return message { message::kind::menu_close };
         if (action == "menu_duplicate" or action == "menu_archive" or action == "menu_delete")
             return message { message::kind::menu_pick, action.substr(5) };
+        if (action == "inspector_toggle") return message { message::kind::inspector_toggle };
         if (action == "dialog_open") return message { message::kind::dialog_open };
         if (action == "dialog_cancel") return message { message::kind::dialog_cancel };
         if (action == "dialog_save") return message { message::kind::dialog_save };
@@ -193,7 +195,8 @@ namespace
         auto header = row()[column()[label("Sleet widget gallery") | text_size(28.F)
                                          | text_role(font_role::heading) | text_color(0xF3F5F8_rgb),
                                      muted("Every built-in widget in one interactive window. "
-                                           "F12 toggles the inspector tree.")]
+                                           "The inspector sidebar is open by default; F12 "
+                                           "toggles it.")]
                                 | gap(2.F),
                             spacer(), badge("v1.14.0")]
                     | gap(12.F) | width(sizing::fill()) | valign(align::center);
@@ -241,6 +244,24 @@ namespace
             column()[section_title("Text area"),
                      text_area(current.notes, "notes", "Write a few lines...") | height(96.F),
                      muted("Enter adds a line. Ctrl/Cmd+Enter submits.")]
+            | gap(8.F));
+
+
+        auto wrapping_card = card(
+            column()[section_title("Text wrapping"),
+                     muted("The paragraph follows the card width. Resize the window to watch it "
+                           "reflow."),
+                     box()[label("Sleet wraps text at Unicode line-break opportunities, so long "
+                                 "paragraphs stay readable in narrow cards, sidebars, and dialogs. "
+                                 "Resize the window and the same text reflows without breaking "
+                                 "words in the middle. Long identifiers, URLs, and file paths can "
+                                 "opt into wrap-anywhere when they would otherwise overflow. "
+                                 "Justified alignment expands spaces so every line except the "
+                                 "last reaches both edges.")
+                           | text_color(0xB8C0CC_rgb) | text_wrap(text_wrap_mode::wrap)
+                           | text_align(text_alignment::justify)]
+                         | width(sizing::fill()) | padding(10.F) | background_of(tone::field)
+                         | border_of(tone::border) | radius(4.F)]
             | gap(8.F));
 
 
@@ -385,8 +406,9 @@ namespace
 
         auto overlay_card = card(
             column()[section_title("Tooltips, menus, and dialogs"),
-                     muted("Hover for a tooltip. Ctrl+Enter saves the dialog. Menus and dialogs "
-                           "trap focus; Escape cancels."),
+                     muted("Hover for a tooltip. Right-click anywhere for the global menu. "
+                           "Ctrl+Enter saves the dialog. Menus and dialogs trap focus; Escape "
+                           "cancels."),
                      row()[std::move(menu_holder),
                            button("Edit profile", "dialog_open", button_variant::primary)
                                | id("dialog-trigger"),
@@ -402,13 +424,13 @@ namespace
                   | width(sizing::grow()) | flex(1.F) | gap(14.F);
         auto right
             = column()[std::move(buttons_card), std::move(slider_card), std::move(notes_card),
-                       std::move(overlay_card), std::move(status_card)]
+                       std::move(wrapping_card), std::move(overlay_card), std::move(status_card)]
             | width(sizing::grow()) | flex(1.F) | gap(14.F);
 
 
         auto footer = row()[muted("Tab moves focus. Shift-click ranges and Ctrl-click toggles. "
                                   "Drag scrollbars or middle-drag to pan. Ctrl+K fires a "
-                                  "global shortcut."),
+                                  "global shortcut; right-click for a global menu."),
                             spacer(), badge("interactive")]
                     | gap(12.F) | width(sizing::fill()) | valign(align::center);
 
@@ -419,7 +441,14 @@ namespace
                        separator(), std::move(footer)]
             | padding(20.F) | gap(14.F) | size(sizing::fill());
 
-        auto root = box()[std::move(content)] | size(sizing::fill()) | background(0x14161A_rgb);
+        auto global_menu
+            = menu()[menu_item("Reset demo", "reset"),
+                     menu_item(current.show_details ? "Hide details" : "Show details", "details"),
+                     menu_item("Toggle inspector", "inspector_toggle"), separator(),
+                     menu_item("Show a toast", "toast")];
+
+        auto root = box()[std::move(content)] | size(sizing::fill()) | background(0x14161A_rgb)
+                  | context_menu(std::move(global_menu));
 
         if (current.dialog_open)
         {
@@ -450,6 +479,9 @@ auto main() -> int
     try
     {
         auto instance = app { "Sleet widget gallery", 1040, 1000 };
+
+        instance.set_inspector_enabled();
+        instance.set_inspector_shown();
 
         instance.on_shortcut("Ctrl+K", "shortcut_demo")
             .on_boot([]() -> kei::result<std::pair<state, message>>
@@ -499,6 +531,7 @@ auto main() -> int
                         current.menu_open   = false;
                         current.menu_choice = value.text;
                         break;
+                    case message::kind::inspector_toggle: instance.toggle_inspector(); break;
                     case message::kind::dialog_open:
                         current.dialog_open = true;
                         current.menu_open   = false;
