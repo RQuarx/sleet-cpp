@@ -9,6 +9,16 @@
 
 namespace sleet::widget
 {
+    namespace _impl
+    {
+        /// \c widget_id caches its hash and all empty ids hash to zero, so
+        /// heterogeneous lookups must use the same value.
+        [[nodiscard]]
+        inline auto hash_widget_id(std::string_view path) noexcept -> std::size_t
+        { return path.empty() ? 0 : std::hash<std::string_view> {}(path); }
+    }
+
+
     /// A widget identity as users see it. Equality uses the path alone, and all
     /// empty ids hash to 0 so hashing stays consistent with equality.
     class widget_id
@@ -17,7 +27,7 @@ namespace sleet::widget
         widget_id() = default;
 
         widget_id(std::string id) noexcept
-            : m_path { std::move(id) }, m_hash { std::hash<std::string> {}(m_path) }
+            : m_path { std::move(id) }, m_hash { _impl::hash_widget_id(m_path) }
         {
         }
 
@@ -40,11 +50,46 @@ namespace sleet::widget
 
         [[nodiscard]]
         friend auto operator==(const widget_id &lhs, const widget_id &rhs) noexcept -> bool
-        { return lhs.m_path == rhs.m_path; }
+        { return lhs.m_hash == rhs.m_hash and lhs.m_path == rhs.m_path; }
 
     private:
         std::string m_path;
         std::size_t m_hash = 0;
+    };
+
+
+    /// Transparent hash so maps keyed by \c widget_id can be searched with a
+    /// \c std::string_view without building a temporary id.
+    struct widget_id_hash
+    {
+        using is_transparent = void;
+
+        [[nodiscard]]
+        auto operator()(const widget_id &id) const noexcept -> std::size_t
+        { return id.hash(); }
+
+        [[nodiscard]]
+        auto operator()(std::string_view id) const noexcept -> std::size_t
+        { return _impl::hash_widget_id(id); }
+    };
+
+
+    /// Matching transparent equality for \c widget_id_hash.
+    struct widget_id_equal
+    {
+        using is_transparent = void;
+
+        [[nodiscard]]
+        auto operator()(const widget_id &lhs, const widget_id &rhs) const noexcept -> bool
+        { return lhs == rhs; }
+
+        [[nodiscard]]
+        auto operator()(const widget_id &lhs, std::string_view rhs) const noexcept -> bool
+        { return lhs.view() == rhs; }
+
+        [[nodiscard]]
+        auto operator()(std::string_view lhs, const widget_id &rhs) const noexcept -> bool
+        { return lhs == rhs.view(); }
     };
 }
 

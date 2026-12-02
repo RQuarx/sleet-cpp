@@ -185,55 +185,81 @@ namespace sleet::render_detail
         return 0.F;
     }
 
-    [[nodiscard]]
-    auto vertex(SDL_FPoint point, color value) noexcept -> SDL_Vertex
+    namespace
     {
-        return {
-            .position = point,
-            .color = { static_cast<float>(value.r) / 255.F, static_cast<float>(value.g) / 255.F,
-                      static_cast<float>(value.b) / 255.F, static_cast<float>(value.a) / 255.F },
-            .tex_coord = { 0.F, 0.F },
-        };
-    }
+        constexpr auto rounded_segments = 8;
+        constexpr auto contour_capacity = (rounded_segments + 1) * 4;
 
-    [[nodiscard]]
-    auto rounded_contour(const rect &bounds, float radius, float inflate) -> std::vector<SDL_FPoint>
-    {
-        const auto x = bounds.position.x - inflate;
-        const auto y = bounds.position.y - inflate;
-        const auto w = std::max(0.F, bounds.size.x + (inflate * 2.F));
-        const auto h = std::max(0.F, bounds.size.y + (inflate * 2.F));
-        const auto r = std::clamp(radius + inflate, 0.F, std::min(w, h) / 2.F);
+        // A fill uses three vertices per contour point for the center fan and
+        // six for the faded edge; a border draws three strips.
+        constexpr auto fill_capacity   = contour_capacity * 9;
+        constexpr auto border_capacity = contour_capacity * 18;
 
-        constexpr auto segments = 8;
-        constexpr auto pi       = 3.14159265358979323846F;
-        constexpr auto half_pi  = pi / 2.F;
+        // Two core triangles plus a four-point feathered strip.
+        constexpr auto line_capacity = 30;
 
-        std::vector<SDL_FPoint> points;
-        points.reserve(static_cast<std::size_t>(segments + 1) * 4);
+        using contour = scratch_buffer<SDL_FPoint, contour_capacity>;
 
-        const auto arc = [&](float cx, float cy, float start, float end)
+
+        template <typename VertexBuffer, typename PointBuffer>
+        void emit_strip(VertexBuffer      &vertices,
+                        const PointBuffer &inner,
+                        const PointBuffer &outer,
+                        color              inner_color,
+                        color              outer_color)
         {
-            for (int i = 0; i <= segments; i++)
-            {
-                const auto angle
-                    = start
-                    + ((end - start) * static_cast<float>(i) / static_cast<float>(segments));
-                points.push_back({ cx + (r * std::cos(angle)), cy + (r * std::sin(angle)) });
-            }
-        };
+            const auto count = std::min(inner.size(), outer.size());
+            if (count < 2) return;
 
-        // Screen coordinates point down, so this walks clockwise starting at
-        // the left edge.
-        arc(x + r, y + r, pi, pi + half_pi);
-        arc(x + w - r, y + r, pi + half_pi, 2.F * pi);
-        arc(x + w - r, y + h - r, 0.F, half_pi);
-        arc(x + r, y + h - r, half_pi, pi);
-        return points;
+            for (std::size_t i = 0; i < count; i++)
+            {
+                const auto next = (i + 1) % count;
+                emit_triangle(vertices, inner[i], outer[i], outer[next], inner_color, outer_color,
+                              outer_color);
+                emit_triangle(vertices, inner[i], outer[next], inner[next], inner_color,
+                              outer_color, inner_color);
+            }
+        }
+
+
+        [[nodiscard]]
+        auto rounded_contour(const rect &bounds, float radius, float inflate) -> contour
+        {
+            const auto x = bounds.position.x - inflate;
+            const auto y = bounds.position.y - inflate;
+            const auto w = std::max(0.F, bounds.size.x + (inflate * 2.F));
+            const auto h = std::max(0.F, bounds.size.y + (inflate * 2.F));
+            const auto r = std::clamp(radius + inflate, 0.F, std::min(w, h) / 2.F);
+
+            constexpr auto pi      = 3.14159265358979323846F;
+            constexpr auto half_pi = pi / 2.F;
+
+            contour points;
+
+            const auto arc = [&](float cx, float cy, float start, float end)
+            {
+                for (int i = 0; i <= rounded_segments; i++)
+                {
+                    const auto angle = start
+                                     + ((end - start) * static_cast<float>(i)
+                                        / static_cast<float>(rounded_segments));
+                    points.push_back({ cx + (r * std::cos(angle)), cy + (r * std::sin(angle)) });
+                }
+            };
+
+            // Screen coordinates point down, so this walks clockwise starting at
+            // the left edge.
+            arc(x + r, y + r, pi, pi + half_pi);
+            arc(x + w - r, y + r, pi + half_pi, 2.F * pi);
+            arc(x + w - r, y + h - r, 0.F, half_pi);
+            arc(x + r, y + h - r, half_pi, pi);
+            return points;
+        }
     }
 
+
     [[nodiscard]]
-    auto render_geometry(SDL_Renderer *renderer, const std::vector<SDL_Vertex> &vertices)
+    auto render_geometry(SDL_Renderer *renderer, std::span<const SDL_Vertex> vertices)
         -> kei::result<>
     {
         if (vertices.empty()) return {};
@@ -241,38 +267,6 @@ namespace sleet::render_detail
                                 static_cast<int>(vertices.size()), nullptr, 0))
             return sleet::sdl_error { "Failed to draw a rounded shape." }.unexpected();
         return {};
-    }
-
-    void emit_triangle(std::vector<SDL_Vertex> &vertices,
-                       SDL_FPoint               a,
-                       SDL_FPoint               b,
-                       SDL_FPoint               c,
-                       color                    ca,
-                       color                    cb,
-                       color                    cc)
-    {
-        vertices.push_back(vertex(a, ca));
-        vertices.push_back(vertex(b, cb));
-        vertices.push_back(vertex(c, cc));
-    }
-
-    void emit_strip(std::vector<SDL_Vertex>       &vertices,
-                    const std::vector<SDL_FPoint> &inner,
-                    const std::vector<SDL_FPoint> &outer,
-                    color                          inner_color,
-                    color                          outer_color)
-    {
-        const auto count = std::min(inner.size(), outer.size());
-        if (count < 2) return;
-
-        for (std::size_t i = 0; i < count; i++)
-        {
-            const auto next = (i + 1) % count;
-            emit_triangle(vertices, inner[i], outer[i], outer[next], inner_color, outer_color,
-                          outer_color);
-            emit_triangle(vertices, inner[i], outer[next], inner[next], inner_color, outer_color,
-                          inner_color);
-        }
     }
 
     [[nodiscard]]
@@ -301,8 +295,7 @@ namespace sleet::render_detail
         const auto outer  = rounded_contour(bounds, radius, 0.5F);
         const auto center = SDL_FPoint { bounds.center().x, bounds.center().y };
 
-        std::vector<SDL_Vertex> vertices;
-        vertices.reserve((solid.size() * 3) + (solid.size() * 6));
+        scratch_buffer<SDL_Vertex, fill_capacity> vertices;
 
         for (std::size_t i = 0; i < solid.size(); i++)
         {
@@ -365,8 +358,7 @@ namespace sleet::render_detail
 
         const auto clear = color { border.r, border.g, border.b, 0 };
 
-        std::vector<SDL_Vertex> vertices;
-        vertices.reserve(outer_fade.size() * 18);
+        scratch_buffer<SDL_Vertex, border_capacity> vertices;
 
         emit_strip(vertices, outer_solid, outer_fade, border, clear);
         emit_strip(vertices, outer_solid, inner_solid, border, border);
@@ -392,14 +384,13 @@ namespace sleet::render_detail
         const auto at = [&](vec2 point, float offset)
         { return SDL_FPoint { point.x + (nx * offset), point.y + (ny * offset) }; };
 
-        const std::vector<SDL_FPoint> inner_contour { at(from, inner), at(to, inner),
-                                                      at(to, -inner), at(from, -inner) };
-        const std::vector<SDL_FPoint> outer_contour { at(from, outer), at(to, outer),
-                                                      at(to, -outer), at(from, -outer) };
+        const std::array<SDL_FPoint, 4> inner_contour { at(from, inner), at(to, inner),
+                                                        at(to, -inner), at(from, -inner) };
+        const std::array<SDL_FPoint, 4> outer_contour { at(from, outer), at(to, outer),
+                                                        at(to, -outer), at(from, -outer) };
 
-        const auto              clear = color { stroke.r, stroke.g, stroke.b, 0 };
-        std::vector<SDL_Vertex> vertices;
-        vertices.reserve(30);
+        const auto                                clear = color { stroke.r, stroke.g, stroke.b, 0 };
+        scratch_buffer<SDL_Vertex, line_capacity> vertices;
 
         // Fill the core of the line first, then feather both edges. Drawing
         // only the inner/outer strips would leave the center transparent.

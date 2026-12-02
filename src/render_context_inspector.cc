@@ -311,8 +311,7 @@ sleet::render_context::impl::draw_inspector_triangle(float cx, float cy, bool ex
         return { physical.x, physical.y };
     };
 
-    auto vertices = std::vector<SDL_Vertex> {};
-    vertices.reserve(3);
+    scratch_buffer<SDL_Vertex, 3> vertices;
 
     if (expanded)
         emit_triangle(vertices, point(cx - 3.F, cy - 2.5F), point(cx + 3.F, cy - 2.5F),

@@ -38,9 +38,11 @@ namespace sleet::widget
 
     struct layout_result
     {
+        using rect_map = std::unordered_map<widget_id, math::rect, widget_id_hash, widget_id_equal>;
+
         math::rect root;
 
-        std::unordered_map<widget_id, math::rect> rects;
+        rect_map rects;
 
         /// Floating nodes in paint order (ascending z-index, then document
         /// order). They are painted above all in-flow content. IDs are stored
@@ -57,7 +59,10 @@ namespace sleet::widget
 
         [[nodiscard]]
         auto find(std::string_view id) const -> const math::rect *
-        { return find(widget_id { std::string { id } }); }
+        {
+            const auto it = rects.find(id);
+            return it == rects.end() ? nullptr : &it->second;
+        }
 
         [[nodiscard]]
         auto find(const char *id) const -> const math::rect *

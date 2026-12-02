@@ -755,7 +755,11 @@ auto sleet::render_context::impl::draw_text_area(const node_data &node,
         = static_cast<float>(std::max(1, TTF_GetFontHeight(*font))) / pixel_scale;
     const auto line_count    = std::max<std::size_t>(1, wrapped.size());
     const auto total_height  = line_height * static_cast<float>(line_count);
-    const auto stored_scroll = text_scrolls.contains(node.id) ? text_scrolls[node.id] : 0.F;
+    const auto stored_scroll = [&]
+    {
+        const auto it = text_scrolls.find(node.id);
+        return it != text_scrolls.end() ? it->second : 0.F;
+    }();
     const auto scroll_y
         = std::clamp(stored_scroll, 0.F, std::max(0.F, total_height - content.size.y));
 

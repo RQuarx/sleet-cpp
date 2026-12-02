@@ -100,7 +100,7 @@ auto sleet::render_context::impl::is_pressed(const node_data &node) const noexce
 auto sleet::render_context::impl::amounts_for(const node_data &node) const noexcept
     -> interaction_progress
 {
-    if (const auto cached = amounts_cache.find(node.id); cached != amounts_cache.end())
+    if (const auto cached = amounts_cache.find(node.id.view()); cached != amounts_cache.end())
         return cached->second;
 
     interaction_progress result;
@@ -128,7 +128,7 @@ auto sleet::render_context::impl::amounts_for(const node_data &node) const noexc
         }
     }
 
-    amounts_cache.emplace(node.id, result);
+    amounts_cache.emplace(node.id.view(), result);
     return result;
 }
 

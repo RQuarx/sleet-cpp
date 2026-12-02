@@ -378,8 +378,13 @@ namespace sleet::widget
                 return std::forward<W>(widget).release();
         }
 
-        /// An already type-erased widget is passed through.
-        inline auto take_data(node_data data) -> node_data { return data; }
+        /// An already type-erased widget is passed through. Moving the
+        /// parameter avoids a deep copy of the whole subtree; function
+        /// parameters are not eligible for the implicit return move.
+        inline auto take_data(node_data &&data) -> node_data { return std::move(data); }
+
+        /// Copies an lvalue type-erased widget.
+        inline auto take_data(const node_data &data) -> node_data { return data; }
 
 
         template <std::invocable<node_data &> F>
@@ -415,9 +420,15 @@ namespace sleet::widget
     { return _impl::take_data(std::forward<W>(widget)); }
 
 
-    /// An already type-erased widget is passed through.
+    /// An already type-erased widget is passed through without copying.
     [[nodiscard]]
-    inline auto to_data(node_data data) -> node_data
+    inline auto to_data(node_data &&data) -> node_data
+    { return std::move(data); }
+
+
+    /// Copies an lvalue type-erased widget.
+    [[nodiscard]]
+    inline auto to_data(const node_data &data) -> node_data
     { return data; }
 
 

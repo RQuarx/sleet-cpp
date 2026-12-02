@@ -475,19 +475,38 @@ namespace sleet
         }
 
 
+        /// Resolves an id against the runtime index when one is available,
+        /// falling back to a tree walk for callers outside the application.
+        [[nodiscard]]
+        inline auto indexed_node(const widget::node_data &root,
+                                 const node_index        *index,
+                                 const widget::widget_id &id) noexcept -> const widget::node_data *
+        {
+            if (index == nullptr or index->empty()) return root.find(id);
+
+            const auto it = index->find(id.view());
+            return it == index->end() ? nullptr : it->second;
+        }
+
+
+        /// Hit-tests against an already resolved modal and id index. The
+        /// application maintains both, so pointer moves do not rescan the
+        /// whole tree to rediscover a modal or an overlay node.
         [[nodiscard]]
         inline auto hit_test(const widget::node_data     &root,
                              const widget::layout_result &layout,
-                             math::vec2 point) noexcept -> const widget::node_data *
+                             math::vec2                   point,
+                             const widget::node_data     *modal,
+                             const node_index *index) noexcept -> const widget::node_data *
         {
             // A modal limits hit testing to its own subtree. Clicks outside
             // the modal surface still target the modal itself so a menu or
             // dialog can dismiss itself through its action or cancel action.
-            if (const auto *modal = active_modal(root); modal != nullptr)
+            if (modal != nullptr)
             {
                 for (auto it = layout.floating.rbegin(); it != layout.floating.rend(); ++it)
                 {
-                    const auto *node = root.find(it->id);
+                    const auto *node = indexed_node(root, index, it->id);
                     if (node == nullptr or !inside_subtree(*node, *modal)) continue;
                     if (auto *hit = hit_test_subtree(*node, layout, point); hit != nullptr)
                         return hit;
@@ -501,13 +520,20 @@ namespace sleet
             // paint order.
             for (auto it = layout.floating.rbegin(); it != layout.floating.rend(); ++it)
             {
-                const auto *node = root.find(it->id);
+                const auto *node = indexed_node(root, index, it->id);
                 if (node == nullptr) continue;
                 if (auto *hit = hit_test_subtree(*node, layout, point); hit != nullptr) return hit;
             }
 
             return hit_test_subtree(root, layout, point);
         }
+
+
+        [[nodiscard]]
+        inline auto hit_test(const widget::node_data     &root,
+                             const widget::layout_result &layout,
+                             math::vec2 point) noexcept -> const widget::node_data *
+        { return hit_test(root, layout, point, active_modal(root), nullptr); }
 
 
         /// Builds the per-frame interaction targets for the renderer. Hover and
@@ -1467,6 +1493,21 @@ namespace sleet
         }
 
 
+        [[nodiscard]]
+        static auto find_node(const session &current, const widget::widget_id &id)
+            -> const widget::node_data *
+        {
+            if (!current.tree) return nullptr;
+
+            if (const auto it = current.nodes.find(id.view()); it != current.nodes.end())
+                return it->second;
+
+            if (!current.nodes.empty()) return nullptr;
+
+            return current.tree->find(id);
+        }
+
+
         /// Physical output pixels per logical window point.
         [[nodiscard]]
         auto pixel_scale() const noexcept -> float
@@ -1646,7 +1687,11 @@ namespace sleet
             -> const widget::node_data *
         {
             if (!current.tree or !current.layout) return nullptr;
-            return _impl::hit_test(*current.tree, *current.layout, to_logical(window_x, window_y));
+
+            const auto *modal
+                = current.active_modal ? find_node(current, *current.active_modal) : nullptr;
+            return _impl::hit_test(*current.tree, *current.layout, to_logical(window_x, window_y),
+                                   modal, &current.nodes);
         }
 
 
@@ -3902,13 +3947,16 @@ namespace sleet
                         edit.anchor = widget::clamp_offset(node->text, edit.anchor);
 
                         const auto scroll = text_scroll(context, *node, *bounds, edit.caret);
-                        const auto caret
-                            = node->multiline
-                                ? multiline_caret_at(context, *node, *bounds, point,
-                                                     current.text_scrolls.contains(node->id)
-                                                         ? current.text_scrolls[node->id]
-                                                         : 0.F)
-                                : caret_at(context, *node, *bounds, point.x + scroll);
+                        const auto caret  = [&]
+                        {
+                            if (!node->multiline)
+                                return caret_at(context, *node, *bounds, point.x + scroll);
+
+                            const auto it = current.text_scrolls.find(node->id);
+                            const auto scroll_y
+                                = it != current.text_scrolls.end() ? it->second : 0.F;
+                            return multiline_caret_at(context, *node, *bounds, point, scroll_y);
+                        }();
 
                         widget::move_caret(node->text, edit, caret, true);
                         current.text_caret_goals.erase(node->id);
@@ -5246,8 +5294,9 @@ namespace sleet
                     auto &animation = current.interactions[node.id];
                     animation.spec  = node.motion;
 
-                    const auto target
-                        = output.contains(node.id) ? output[node.id] : interaction_progress {};
+                    // One lookup seeds the animation and stores the eased
+                    // values, even when the node had no target this frame.
+                    auto &target = output[node.id];
 
                     if (!animation.initialized)
                     {
@@ -5269,7 +5318,7 @@ namespace sleet
                     active
                         |= animation.focus.advance(delta_seconds, duration, animation.spec.curve);
 
-                    output[node.id] = {
+                    target = interaction_progress {
                         animation.hover.current(),
                         animation.press.current(),
                         animation.focus.current(),

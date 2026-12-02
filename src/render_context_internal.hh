@@ -1,13 +1,16 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -321,16 +324,63 @@ namespace sleet::render_detail
     auto align_offset(sleet::widget::align alignment, float free_space) noexcept -> float;
 
     [[nodiscard]]
-    auto render_geometry(SDL_Renderer *renderer, const std::vector<SDL_Vertex> &vertices)
+    inline auto vertex(SDL_FPoint point, color value) noexcept -> SDL_Vertex
+    {
+        return {
+            .position = point,
+            .color = { static_cast<float>(value.r) / 255.F, static_cast<float>(value.g) / 255.F,
+                      static_cast<float>(value.b) / 255.F, static_cast<float>(value.a) / 255.F },
+            .tex_coord = { 0.F, 0.F },
+        };
+    }
+
+
+    /// Fixed-capacity scratch storage for one shape. Rounded corners have a
+    /// compile-time maximum, so frame draws do not allocate a vector for every
+    /// surface, track, or border.
+    template <typename T, std::size_t Capacity>
+    struct scratch_buffer
+    {
+        std::array<T, Capacity> storage {};
+        std::size_t             count = 0;
+
+
+        void push_back(const T &value) noexcept
+        {
+            assert(count < Capacity);
+            storage[count++] = value;
+        }
+
+        [[nodiscard]] auto operator[](std::size_t index) noexcept -> T & { return storage[index]; }
+        [[nodiscard]] auto operator[](std::size_t index) const noexcept -> const T &
+        { return storage[index]; }
+
+        [[nodiscard]] auto data() noexcept -> T * { return storage.data(); }
+        [[nodiscard]] auto data() const noexcept -> const T * { return storage.data(); }
+        [[nodiscard]] auto size() const noexcept -> std::size_t { return count; }
+        [[nodiscard]] auto begin() noexcept { return storage.begin(); }
+        [[nodiscard]]
+        auto end() noexcept
+        { return storage.begin() + static_cast<std::ptrdiff_t>(count); }
+        [[nodiscard]] auto begin() const noexcept { return storage.begin(); }
+        [[nodiscard]]
+        auto end() const noexcept
+        { return storage.begin() + static_cast<std::ptrdiff_t>(count); }
+    };
+
+
+    [[nodiscard]]
+    auto render_geometry(SDL_Renderer *renderer, std::span<const SDL_Vertex> vertices)
         -> kei::result<>;
 
-    void emit_triangle(std::vector<SDL_Vertex> &vertices,
-                       SDL_FPoint               a,
-                       SDL_FPoint               b,
-                       SDL_FPoint               c,
-                       color                    ca,
-                       color                    cb,
-                       color                    cc);
+    template <typename Buffer>
+    void emit_triangle(
+        Buffer &vertices, SDL_FPoint a, SDL_FPoint b, SDL_FPoint c, color ca, color cb, color cc)
+    {
+        vertices.push_back(vertex(a, ca));
+        vertices.push_back(vertex(b, cb));
+        vertices.push_back(vertex(c, cc));
+    }
 
     [[nodiscard]]
     auto fill_raw(SDL_Renderer *renderer, const rect &bounds, color fill) -> kei::result<>;
@@ -381,8 +431,9 @@ struct sleet::render_context::impl
 
     /// Resolved progress for the current render pass. Several paint helpers
     /// ask for the same node, and each miss otherwise repeats the ancestor
-    /// walk. The map is cleared before every frame.
-    mutable std::unordered_map<widget::widget_id, interaction_progress> amounts_cache;
+    /// walk. Views into node ids avoid copying a string per node per frame;
+    /// the map is cleared before every frame, while the tree is still alive.
+    mutable std::unordered_map<std::string_view, interaction_progress> amounts_cache;
 
     std::unordered_map<widget::widget_id, widget::scroll_metrics> scrolls;
 
