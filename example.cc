@@ -198,7 +198,7 @@ namespace
                                            "The inspector sidebar is open by default; F12 "
                                            "toggles it.")]
                                 | gap(2.F),
-                            spacer(), badge("v1.14.0")]
+                            spacer(), badge("v1.14.1")]
                     | gap(12.F) | width(sizing::fill()) | valign(align::center);
 
 
